@@ -86,11 +86,8 @@ RSpec.configure do |config|
     DatabaseCleaner.clean_with(:truncation)
   end
 
-  config.before(:each, type: :system) do
-    DatabaseCleaner.strategy = :truncation
-  end
-
   config.around(:each) do |example|
+    DatabaseCleaner.strategy = (example.metadata[:type] == :system) ? :truncation : :transaction
     DatabaseCleaner.cleaning do
       example.run
     end

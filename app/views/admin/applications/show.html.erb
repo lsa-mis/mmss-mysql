@@ -5,7 +5,7 @@
   <% when 'application complete' %>
     <%= button_to 'Place on Wait List', waitlist_admin_application_path(@application), method: :post, class: 'admin-btn-secondary',
                   form: { data: { turbo_confirm: 'Are you sure you want to wait list this application?' } } %>
-    <%= link_to 'Reject Applicant', new_admin_rejection_path(enrollment_id: @application.id), class: 'admin-btn-secondary' %>
+    <%= link_to 'Reject Applicant', new_admin_rejection_path(enrollment_id: @application.id), class: 'admin-btn-secondary underline' %>
   <% when 'waitlisted' %>
     <%= button_to 'Remove from Wait List', remove_from_waitlist_admin_application_path(@application), method: :post, class: 'admin-btn-secondary',
                   form: { data: { turbo_confirm: 'Are you sure you want to remove this application from wait list?' } } %>
@@ -13,12 +13,12 @@
     <%= button_to 'Withdraw Enrollment', withdraw_admin_application_path(@application), method: :post, class: 'admin-btn-danger',
                   form: { data: { turbo_confirm: 'Are you sure you want to withdraw this enrollment? This will delete all associated course assignments.' } } %>
   <% end %>
-  <%= link_to 'Edit', edit_admin_application_path(@application), class: 'admin-btn-primary' %>
+  <%= link_to 'Edit', edit_admin_application_path(@application), class: 'admin-btn-primary underline' %>
   <%= button_to 'Delete', admin_application_path(@application), method: :delete, class: 'admin-btn-danger',
                 form: { data: { turbo_confirm: 'Delete this application? This cannot be undone.' } } %>
 <% end %>
 
-<div class="grid gap-5 xl:grid-cols-3">
+<div class="grid gap-5 xl:grid-cols-3 [&_a]:underline">
   <div class="grid gap-5 xl:col-span-2">
     <%= admin_panel 'Application', body_class: '' do %>
       <%= admin_attributes @application do |a| %>
