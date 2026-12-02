@@ -65,7 +65,7 @@ RSpec.describe "Wave 4 SiteImprove accessibility (admin tables & filters)", type
       body = response.body
       expect(body).to include('data-controller="session-timeout admin-sidebar focus-preserve"')
       # Rails HTML-escapes `>` in helper-generated data-action values (`->` → `-&gt;`).
-      expect(body).to include("turbo:submit-start-&gt;focus-preserve#captureSubmit")
+      expect(body).to include("submit-&gt;focus-preserve#captureSubmit")
       expect(body).to include('data-focus-preserve-id="admin-filter-submit"')
       expect(body).to include('data-focus-preserve-id="admin-filter-clear"')
       expect(body).to include("click-&gt;focus-preserve#capture")

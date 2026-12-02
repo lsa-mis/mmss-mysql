@@ -1,6 +1,6 @@
 <%# locals: filter, url, title %>
 <%= form_with url: url, method: :get, class: 'admin-card',
-              data: { turbo_frame: '_top', action: 'turbo:submit-start->focus-preserve#captureSubmit' } do |f| %>
+              data: { turbo_frame: '_top', action: 'submit->focus-preserve#captureSubmit' } do |f| %>
   <div class="admin-card-header">
     <h2 class="admin-card-title"><%= title %></h2>
     <% if filter.active? %>
