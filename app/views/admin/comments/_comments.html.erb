@@ -13,7 +13,7 @@
         </div>
         <p class="admin-prose mt-1"><%= comment.body %></p>
       </div>
-      <%= button_to 'Delete', admin_comment_path(comment), method: :delete, class: 'admin-btn-link self-start text-red-700 hover:text-red-900',
+      <%= button_to 'Delete', admin_comment_path(comment), method: :delete, class: 'admin-btn-link self-start text-red-700 hover:text-red-900 underline',
                     form: { data: { turbo_confirm: 'Delete this comment?' } } %>
     </article>
   <% end %>
