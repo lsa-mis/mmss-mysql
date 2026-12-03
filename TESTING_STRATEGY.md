@@ -11,7 +11,7 @@ How the MMSS suite is organised, how to run it, and the conventions that keep it
 | Library / query specs | `spec/lib/`, `spec/queries/` | `Admin::Filter`, `Admin::CsvExport` (formula guard), `Admin::MoneyInput`, `AllowedHosts`, the maintenance / letter-opener middleware, the 18 `Admin::Reports::*` SQL reports (every statement executes, headers pinned in `AdminReportFixtures::EXPECTED_HEADERS`) |
 | Controller / helper / view / mailer specs | `spec/controllers/`, `spec/helpers/`, `spec/views/`, `spec/mailers/` | Legacy-style controller specs are kept only where a request spec would not add anything |
 | Config specs | `spec/config/` | Textual pins of `config/environments/production.rb` and `staging.rb` (session store, host authorization, `assume_ssl`, Sentry) because those files are never loaded under `RAILS_ENV=test` |
-| System specs | `spec/system/` | Capybara + Selenium, headless Chrome (`SHOW_BROWSER=1` for a visible browser); Turbo Drive flows: registration, application status, feedback, session timeout |
+| System specs | `spec/system/` | Capybara + Selenium, headless Firefox (`SHOW_BROWSER=1` for a visible browser); Turbo Drive flows: registration, application status, feedback, session timeout |
 
 Support code: `spec/support/factory_bot.rb`, `spec/support/capybara.rb`, `spec/support/features/session_helpers.rb`
 (sign-in helpers for system specs), `spec/support/helpers/` (`create_complete_enrollment`, `create_camp_setup`,

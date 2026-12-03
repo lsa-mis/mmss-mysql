@@ -19,15 +19,15 @@
 # SimpleCov for code coverage
 require "simplecov"
 SimpleCov.start "rails" do
-  add_filter "/spec/"
-  add_filter "/config/"
-  add_filter "/vendor/"
-  add_group "Models", "app/models"
-  add_group "Controllers", "app/controllers"
-  add_group "Mailers", "app/mailers"
-  add_group "Helpers", "app/helpers"
-  add_group "Services", "app/services"
-  add_group "Validators", "app/validators"
+  skip "/spec/"
+  skip "/config/"
+  skip "/vendor/"
+  group "Models", "app/models"
+  group "Controllers", "app/controllers"
+  group "Mailers", "app/mailers"
+  group "Helpers", "app/helpers"
+  group "Services", "app/services"
+  group "Validators", "app/validators"
 
   # Set minimum coverage goal - start at 50% and increase as you add more tests
   # minimum_coverage 50

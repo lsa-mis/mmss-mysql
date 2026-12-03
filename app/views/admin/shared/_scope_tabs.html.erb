@@ -8,7 +8,9 @@
       <% end %>
       <% group_scopes.each do |scope| %>
         <% active = current_scope == scope %>
-        <%= link_to admin_scope_path(scope), class: class_names('admin-tab', 'admin-tab-active' => active), aria: { current: active ? 'page' : nil } do %>
+        <%= link_to admin_scope_path(scope), class: class_names('admin-tab', 'admin-tab-active' => active),
+                    data: { action: 'click->focus-preserve#capture', focus_preserve_id: "admin-scope-#{scope.param}" },
+                    aria: { current: active ? 'page' : nil } do %>
           <%= scope.label %>
           <% if counts.key?(scope) %>
             <span class="admin-tab-count"><%= number_with_delimiter(counts[scope]) %></span>

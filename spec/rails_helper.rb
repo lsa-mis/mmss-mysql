@@ -86,11 +86,8 @@ RSpec.configure do |config|
     DatabaseCleaner.clean_with(:truncation)
   end
 
-  config.before(:each, type: :system) do
-    DatabaseCleaner.strategy = :truncation
-  end
-
   config.around(:each) do |example|
+    DatabaseCleaner.strategy = (example.metadata[:type] == :system) ? :truncation : :transaction
     DatabaseCleaner.cleaning do
       example.run
     end
@@ -106,5 +103,3 @@ Shoulda::Matchers.configure do |config|
     with.library :rails
   end
 end
-
-Capybara.javascript_driver = ENV["SHOW_BROWSER"] ? :selenium_chrome : :selenium_chrome_headless

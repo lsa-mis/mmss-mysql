@@ -198,8 +198,9 @@ Action Cable channels, so nothing connects unless one is added.
   RAILS_ENV=test bin/rails tailwindcss:build
   ```
 
-  System specs (`spec/system`) drive headless Chrome through Selenium
-  (`SHOW_BROWSER=1` for a visible browser). CI runs everything except the
+  Install Firefox to run browser-based system specs (`spec/system`).
+  Selenium runs Firefox headless by default (`SHOW_BROWSER=1` for a visible
+  browser). CI runs everything except the
   system specs on every pull request against a MySQL 8 service
   (`.github/workflows/ci.yml`). Conventions and layout: [TESTING_STRATEGY.md](TESTING_STRATEGY.md);
   production log forensics: [LOG_INVESTIGATION_GUIDE.md](LOG_INVESTIGATION_GUIDE.md).
