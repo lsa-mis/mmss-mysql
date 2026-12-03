@@ -122,7 +122,7 @@
     <%= admin_panel "Finances — Balance Due: #{admin_money_from_cents(@payment_state.balance_due)} · Total Cost: #{admin_money_from_cents(@payment_state.total_cost)}",
                     body_class: '',
                     actions: safe_join([
-                      button_to('Send Financial Aid Request Link', send_finaid_request_email_admin_application_path(@application), method: :post, class: 'admin-btn-link',
+                      button_to('Send Financial Aid Request Link', send_finaid_request_email_admin_application_path(@application), method: :post, class: 'admin-btn-link underline',
                                 form: { data: { turbo_confirm: 'Email the financial aid request link to this applicant?' } }),
                       link_to('Add Financial Aid Request', new_admin_financial_aid_request_path(enrollment_id: @application.id), class: 'admin-btn-link'),
                       link_to('Add Manual Payment', new_admin_payment_path(enrollment_id: @application.id), class: 'admin-btn-link')

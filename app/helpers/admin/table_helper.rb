@@ -71,7 +71,7 @@ module Admin::TableHelper
     if delete_path
       # min-h/w-6 (≥24×24) satisfies SiteImprove target-size on Actions Delete (LRA-1520).
       links << button_to("Delete", delete_path, method: :delete, form: {data: {turbo_confirm: confirm}},
-        class: "admin-btn-link min-h-6 min-w-6 px-1.5 py-1 text-red-700 hover:text-red-900")
+        class: "admin-btn-link min-h-6 min-w-6 px-1.5 py-1 text-red-700 hover:text-red-900 underline")
     end
     safe_join(links, tag.span("·", class: "text-slate-300 mx-1"))
   end
