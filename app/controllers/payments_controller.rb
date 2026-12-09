@@ -89,6 +89,12 @@ class PaymentsController < ApplicationController
   end
 
   def make_payment
+    amount_error = make_payment_amount_error(params["amount"])
+    if amount_error
+      redirect_to all_payments_path, alert: amount_error
+      return
+    end
+
     result = generate_hash(params["amount"])
     PaymentRequest.create!(
       user_id: current_user.id,
@@ -129,6 +135,34 @@ class PaymentsController < ApplicationController
       alert: "Complete your application details, session selection, course rankings, and recommendation request before viewing payment details."
   end
 
+  # Posted amount is whole dollars; balance_due is cents. Reject unless the dollar amount is
+  # an integer in 1..(balance_due / 100). The unpaid application-fee path must equal the fee.
+  def make_payment_amount_error(amount)
+    unless amount.to_s.match?(/\A[1-9]\d*\z/)
+      return "Payment amount must be a whole dollar amount between $1 and your balance due."
+    end
+
+    amount_dollars = amount.to_s.to_i
+    max_dollars = balance_due.to_i / 100
+    unless (1..max_dollars).cover?(amount_dollars)
+      return "Payment amount must be a whole dollar amount between $1 and your balance due."
+    end
+
+    if application_fee_unpaid? && amount_dollars != application_fee_dollars
+      return "Payment amount must equal the application fee."
+    end
+
+    nil
+  end
+
+  def application_fee_unpaid?
+    @current_enrollment.application_fee_required? && !@current_enrollment.application_fee_paid?
+  end
+
+  def application_fee_dollars
+    CampConfiguration.active_camp_fee_cents.to_i / 100
+  end
+
   def generate_hash(amount = current_camp_fee / 100)
     user_account = current_user.email.partition("@").first + "-" + current_user.id.to_s
     amount_to_be_payed = amount.to_i
@@ -161,13 +195,10 @@ class PaymentsController < ApplicationController
       "key" => nelnet_signing_key
     }
 
-    # Sample Hash Creation
-    hash_to_be_encoded = initial_hash.values.join("")
-    encoded_hash = Digest::SHA256.hexdigest hash_to_be_encoded
-
-    # Final URL
-    url_for_payment = initial_hash.map { |k, v| "#{k}=#{v}&" unless k == "key" }.join("")
-    final_url = payment_urls[url_to_use] + "?" + url_for_payment + "hash=" + encoded_hash
+    # Sign the raw field values, then encode the query. Do not hash escaped strings.
+    encoded_hash = Digest::SHA256.hexdigest(initial_hash.values.join(""))
+    query = initial_hash.except("key").merge("hash" => encoded_hash).to_query
+    final_url = "#{payment_urls[url_to_use]}?#{query}"
 
     {
       url: final_url,
