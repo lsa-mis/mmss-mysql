@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "cgi"
 require "digest"
 require "ostruct"
 require "rails_helper"
@@ -34,16 +35,27 @@ RSpec.describe PaymentsController, type: :request do
     )
   end
 
-  # Mirrors PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER + timestamp + key (SHA256 hex).
-  def nelnet_receipt_signature_param_order
-    PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER
+  # Hardcoded independently of PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER so a
+  # field-order drift in the controller fails these examples. Concatenate these nine
+  # redirectUrlParameters fields plus orderType, then timestamp, then the signing key.
+  # Hash params["orderType"] as the live value (.to_s), not a forced empty string.
+  # A captured QA return query should replace this synthetic hash once one is available.
+  def expected_nelnet_receipt_signature_param_order
+    %w[
+      transactionType transactionStatus transactionId transactionTotalAmount transactionDate
+      transactionAcountType transactionResultCode transactionResultMessage orderNumber orderType
+    ]
   end
 
   def nelnet_receipt_hash_for(params_hash, signing_key: nelnet_credentials.NELNET_SERVICE[:DEVELOPMENT_KEY])
-    payload = nelnet_receipt_signature_param_order.map { |k| params_hash[k].to_s }.join +
+    payload = expected_nelnet_receipt_signature_param_order.map { |k| params_hash[k].to_s }.join +
       params_hash["timestamp"].to_s +
       signing_key
     Digest::SHA256.hexdigest(payload)
+  end
+
+  def nelnet_redirect_query(location)
+    Rack::Utils.parse_query(URI.parse(location).query)
   end
 
   # Params as returned by Nelnet on GET /payment_receipt. Default hash is computed from params + dev key.
@@ -82,7 +94,6 @@ RSpec.describe PaymentsController, type: :request do
     allow_any_instance_of(ApplicationHelper).to receive(:current_camp_fee).and_return(camp_config.application_fee_cents)
     allow_any_instance_of(ApplicationHelper).to receive(:registration_open?).and_return(false)
     allow_any_instance_of(ApplicationHelper).to receive(:new_registration_closed?).and_return(false)
-    allow_any_instance_of(PaymentsController).to receive(:total_cost).and_return(0)
   end
 
   # ---------------------------------------------------------------------------
@@ -95,7 +106,7 @@ RSpec.describe PaymentsController, type: :request do
     end
 
     context "POST /make_payment" do
-      it "creates a PaymentRequest and redirects to Nelnet URL with correct query params" do
+      it "creates a PaymentRequest and redirects to an encoded Nelnet URL signed from raw values" do
         expect {
           post make_payment_path, params: {amount: "100"}
         }.to change(PaymentRequest, :count).by(1)
@@ -103,19 +114,34 @@ RSpec.describe PaymentsController, type: :request do
         expect(response).to have_http_status(:found)
         location = response.headers["Location"]
         expect(location).to start_with("#{nelnet_payment_url}?")
-        expect(location).to include("orderNumber=#{CGI.escape(order_number)}")
-        expect(location).to include("orderType=")
-        expect(location).to include("MMSS")
-        expect(location).to include("Michigan")
-        expect(location).to include("orderDescription=")
-        expect(location).to include("Conference")
-        expect(location).to include("Fees")
-        expect(location).to include("amountDue=10000")  # 100 dollars -> 10000 cents
-        expect(location).to include("redirectUrl=#{nelnet_redirect_url}")
-        expected_redirect_params = PaymentsController::NELNET_REDIRECT_URL_PARAMETERS.join(",")
-        expect(location).to include("redirectUrlParameters=#{expected_redirect_params}")
-        expect(location).to include("timestamp=")
-        expect(location).to include("hash=")
+        raw_query = URI.parse(location).query
+        expect(raw_query).not_to include(" ")
+        expect(raw_query).to include("orderType=#{CGI.escape("MMSS Univ of Michigan")}")
+        expect(raw_query).to include("redirectUrl=#{CGI.escape(nelnet_redirect_url)}")
+
+        query = nelnet_redirect_query(location)
+        expect(query["orderNumber"]).to eq(order_number)
+        expect(query["orderType"]).to eq("MMSS Univ of Michigan")
+        expect(query["orderDescription"]).to eq("MMSS Conference Fees")
+        expect(query["amountDue"]).to eq("10000") # 100 dollars -> 10000 cents
+        expect(query["redirectUrl"]).to eq(nelnet_redirect_url)
+        expect(query["redirectUrlParameters"]).to eq(PaymentsController::NELNET_REDIRECT_URL_PARAMETERS.join(","))
+        expect(query["timestamp"]).to be_present
+        expect(query["hash"]).to be_present
+        expect(query).not_to have_key("key")
+        expect(raw_query).not_to include("dev-key")
+
+        raw_payload = [
+          query["orderNumber"],
+          query["orderType"],
+          query["orderDescription"],
+          query["amountDue"],
+          query["redirectUrl"],
+          query["redirectUrlParameters"],
+          query["timestamp"],
+          nelnet_credentials.NELNET_SERVICE[:DEVELOPMENT_KEY]
+        ].join
+        expect(query["hash"]).to eq(Digest::SHA256.hexdigest(raw_payload))
       end
 
       it "stores PaymentRequest with user_id, order_number, amount_cents, camp_year, request_timestamp" do
@@ -130,16 +156,22 @@ RSpec.describe PaymentsController, type: :request do
         expect(pr.payment_id).to be_nil
       end
 
-      it "uses amount in dollars and sends amountDue in cents (e.g. 100 -> 10000)" do
+      it "uses amount in dollars and sends amountDue in cents (e.g. 50 -> 5000)" do
+        enrollment.update!(application_fee_required: false)
+        allow_any_instance_of(PaymentsController).to receive(:balance_due).and_return(50_000)
+
         post make_payment_path, params: {amount: "50"}
-        location = response.headers["Location"]
-        expect(location).to include("amountDue=5000")
+        query = nelnet_redirect_query(response.headers["Location"])
+        expect(query["amountDue"]).to eq("5000")
         expect(PaymentRequest.last.amount_cents).to eq(5000)
       end
     end
 
     context "GET /make_payment" do
       it "creates a PaymentRequest and redirects to Nelnet URL with hash and required params" do
+        enrollment.update!(application_fee_required: false)
+        allow_any_instance_of(PaymentsController).to receive(:balance_due).and_return(50_000)
+
         expect {
           get make_payment_path, params: {amount: 123}
         }.to change(PaymentRequest, :count).by(1)
@@ -147,11 +179,67 @@ RSpec.describe PaymentsController, type: :request do
         expect(response).to have_http_status(:found)
         location = response.headers["Location"]
         expect(location).to start_with("#{nelnet_payment_url}?")
-        expect(location).to include("redirectUrl=#{nelnet_redirect_url}")
-        expect(location).to include("orderNumber=")
-        expect(location).to include("amountDue=12300")
-        expect(location).to include("hash=")
+        query = nelnet_redirect_query(location)
+        expect(query["redirectUrl"]).to eq(nelnet_redirect_url)
+        expect(query["orderNumber"]).to eq(order_number)
+        expect(query["amountDue"]).to eq("12300")
+        expect(query["hash"]).to be_present
+        expect(URI.parse(location).query).to include("redirectUrl=#{CGI.escape(nelnet_redirect_url)}")
       end
+    end
+
+    context "when the posted amount is not permitted" do
+      it "rejects 0 and does not create a PaymentRequest" do
+        expect {
+          post make_payment_path, params: {amount: "0"}
+        }.not_to change(PaymentRequest, :count)
+
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to include("whole dollar amount")
+      end
+
+      it "rejects a negative amount without raising" do
+        expect {
+          post make_payment_path, params: {amount: "-10"}
+        }.not_to raise_error
+
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to include("whole dollar amount")
+        expect(PaymentRequest.count).to eq(0)
+      end
+
+      it "rejects an amount over the balance due" do
+        expect {
+          post make_payment_path, params: {amount: "101"}
+        }.not_to change(PaymentRequest, :count)
+
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to include("balance due")
+      end
+
+      it "rejects a non-numeric amount" do
+        expect {
+          post make_payment_path, params: {amount: "abc"}
+        }.not_to change(PaymentRequest, :count)
+
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to include("whole dollar amount")
+      end
+
+      it "rejects an in-range amount that is not the application fee on the unpaid-fee path" do
+        expect {
+          post make_payment_path, params: {amount: "50"}
+        }.not_to change(PaymentRequest, :count)
+
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to include("application fee")
+      end
+    end
+
+    it "keeps the receipt signature field order independent of a drifting controller constant" do
+      expect(PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER).to eq(
+        expected_nelnet_receipt_signature_param_order
+      )
     end
   end
 
@@ -358,6 +446,21 @@ RSpec.describe PaymentsController, type: :request do
       it "does not create a Payment and redirects to sign-in" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
         params = nelnet_receipt_params("transactionId" => "bad-hash-1", "hash" => "a" * 64)
+
+        expect {
+          get payment_receipt_path, params: params
+        }.not_to change(Payment, :count)
+
+        expect(response).to redirect_to(new_user_session_path)
+      end
+
+      it "rejects a hash computed with a different field order" do
+        allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
+        params = nelnet_receipt_params("transactionId" => "wrong-order-1")
+        shuffled = expected_nelnet_receipt_signature_param_order.rotate
+        payload = shuffled.map { |k| params[k].to_s }.join + params["timestamp"].to_s +
+          nelnet_credentials.NELNET_SERVICE[:DEVELOPMENT_KEY]
+        params["hash"] = Digest::SHA256.hexdigest(payload)
 
         expect {
           get payment_receipt_path, params: params
