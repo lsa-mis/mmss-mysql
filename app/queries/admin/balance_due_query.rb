@@ -3,7 +3,7 @@
 # "Offer accepted" applications for the active camp that still owe money, with the balance computed
 # in SQL (same arithmetic as PaymentState#balance_due and the offer_accepted_with_balance_due report:
 # accepted session costs + activity costs in those sessions + application fee when required,
-# minus awarded financial aid and successful payments).
+# minus aid up to the camp charges, minus successful payments).
 #
 #   query = Admin::BalanceDueQuery.new
 #   query.count                  # total applications with a positive balance
@@ -13,6 +13,23 @@
 #   # per-row PaymentState calls are needed.
 #   Admin::BalanceDueQuery.with_balance_due(relation).each { |e| e.balance_due_cents }
 class Admin::BalanceDueQuery
+  BALANCE_SQL = <<~SQL.squish.freeze
+    GREATEST(0, COALESCE((SELECT SUM(COALESCE(co.cost_cents, 0))
+              FROM session_assignments sa JOIN camp_occurrences co ON co.id = sa.camp_occurrence_id
+              WHERE sa.enrollment_id = enrollments.id AND sa.offer_status = 'accepted'), 0)
+    + COALESCE((SELECT SUM(COALESCE(a.cost_cents, 0))
+                FROM enrollment_activities ea JOIN activities a ON a.id = ea.activity_id
+                WHERE ea.enrollment_id = enrollments.id
+                  AND a.camp_occurrence_id IN (SELECT camp_occurrence_id FROM session_assignments
+                                               WHERE enrollment_id = enrollments.id AND offer_status = 'accepted')), 0)
+    - COALESCE((SELECT SUM(amount_cents) FROM financial_aids
+                WHERE enrollment_id = enrollments.id AND status = 'awarded'), 0))
+    + CASE WHEN enrollments.application_fee_required THEN
+          COALESCE((SELECT application_fee_cents FROM camp_configurations WHERE id = :camp_id), 0) ELSE 0 END
+    - COALESCE((SELECT SUM(CAST(total_amount AS SIGNED)) FROM payments
+                WHERE user_id = enrollments.user_id AND camp_year = :camp_year AND transaction_status = '1'), 0)
+  SQL
+
   def self.with_balance_due(relation, camp: CampConfiguration.active.first)
     new(camp).with_balance_due(relation)
   end
@@ -53,20 +70,6 @@ class Admin::BalanceDueQuery
   end
 
   def balance_sql
-    @balance_sql ||= Enrollment.sanitize_sql_array([<<~SQL.squish, @camp&.application_fee_cents.to_i, @camp&.camp_year])
-      COALESCE((SELECT SUM(COALESCE(co.cost_cents, 0))
-                FROM session_assignments sa JOIN camp_occurrences co ON co.id = sa.camp_occurrence_id
-                WHERE sa.enrollment_id = enrollments.id AND sa.offer_status = 'accepted'), 0)
-      + COALESCE((SELECT SUM(COALESCE(a.cost_cents, 0))
-                  FROM enrollment_activities ea JOIN activities a ON a.id = ea.activity_id
-                  WHERE ea.enrollment_id = enrollments.id
-                    AND a.camp_occurrence_id IN (SELECT camp_occurrence_id FROM session_assignments
-                                                 WHERE enrollment_id = enrollments.id AND offer_status = 'accepted')), 0)
-      + CASE WHEN enrollments.application_fee_required THEN ? ELSE 0 END
-      - COALESCE((SELECT SUM(amount_cents) FROM financial_aids
-                  WHERE enrollment_id = enrollments.id AND status = 'awarded'), 0)
-      - COALESCE((SELECT SUM(CAST(total_amount AS SIGNED)) FROM payments
-                  WHERE user_id = enrollments.user_id AND camp_year = ? AND transaction_status = '1'), 0)
-    SQL
+    @balance_sql ||= Enrollment.sanitize_sql_array([BALANCE_SQL, {camp_id: @camp&.id, camp_year: @camp&.camp_year}])
   end
 end

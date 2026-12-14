@@ -4,15 +4,17 @@
   </h1>
   <div class="mx-2">
 
-    <% if @users_current_payments.count < 1 && @current_enrollment&.application_fee_required %>
-      <p class="my-2">You have not made a payment yet. Payment can be made via check or money
+    <% fee_due = Money.new(@current_enrollment.application_fee_due_cents) %>
+    <% if fee_due.positive? %>
+      <p class="my-2">Your application fee has an outstanding balance. Payment can be made via check or money
         order from a U.S. based bank, or via credit card. International students may
         pay via wire transfer (contact our office for more information regarding wire
         transfers for international students.)
-        <%= button_to "pay the #{humanized_money_with_symbol(current_camp_fee / 100)} non-refundable application fee",
-                      make_payment_path(amount: current_camp_fee / 100), class: 'btn btn-green', form: { data: { turbo: false } } %>
+        <%= button_to "pay the #{humanized_money_with_symbol(fee_due)} non-refundable application fee",
+                      make_payment_path(amount: fee_due.to_s), class: 'btn btn-green', form: { data: { turbo: false } } %>
       </p>
-    <% else %>
+    <% end %>
+    <% if fee_due.zero? || @users_current_payments.any? %>
       <% if @current_application_status == "offer accepted" %>
         <p class=my-2>
           Your application materials have been received and processed, and we are
@@ -71,7 +73,7 @@
           <% end %>
           <div class="font-bold text-base mb-2">
             <% if @current_application_status == "enrolled" %>
-              <%= "#{'total_cost'.humanize.ljust(24, '.')} #{humanized_money_with_symbol(@total_cost / 100).rjust(12,'.')}" %>
+              <%= "#{'total_cost'.humanize.ljust(24, '.')} #{humanized_money_with_symbol(Money.new(@total_cost)).rjust(12,'.')}" %>
             <% end %>
           </div>
           <% if ["offer accepted","enrolled"].include? @current_application_status %>
@@ -79,7 +81,7 @@
               <% if sa.offer_status == "accepted" %>
                 <div class="text-sm">
                   <%= sa.camp_occurrence.display_name %>
-                    -- <%= humanized_money_with_symbol(Enrollment.find(sa.enrollment_id).session_registrations.find(sa.camp_occurrence_id).cost) %>
+                    -- <%= humanized_money_with_symbol(sa.camp_occurrence.cost) %>
                   <div class="flex justify-start bg-gray-200 text-xs">
                     <ul class="m-auto">
                       Services & Activities
@@ -134,7 +136,7 @@
           <% end %>
 
           <div class="text-gray-700">
-            <%= "#{'amount_paid'.humanize.ljust(36, '.')} #{humanized_money_with_symbol(@ttl_paid.to_i / 100 ).rjust(12,'.')}" %>
+            <%= "#{'amount_paid'.humanize.ljust(36, '.')} #{humanized_money_with_symbol(Money.new(@ttl_paid)).rjust(12,'.')}" %>
           </div>
           <% if @finaids.present? %>
             <% fin_aid_status = @finaids.pluck(:status) %>
@@ -144,7 +146,7 @@
               </div>
             <% elsif fin_aid_status.count("awarded") == fin_aid_status.count %>
               <div class="text-gray-700">
-                <%= "#{'financial_aid_awarded'.humanize.ljust(35, '.')} #{humanized_money_with_symbol(@finaids_ttl.to_i / 100 ).rjust(12,'.')}" %>
+                <%= "#{'financial_aid_awarded'.humanize.ljust(35, '.')} #{humanized_money_with_symbol(Money.new(@finaids_ttl)).rjust(12,'.')}" %>
               </div>
             <% elsif fin_aid_status.count("pending") == fin_aid_status.count %>
               <div class="text-gray-700">
@@ -168,16 +170,17 @@
           <hr/>
           <div class="text-gray-700">
             <% if ((["offer accepted","enrolled"].include? @current_application_status) && (@balance_due > 0)) %>
-              <%= "#{'balance_due'.humanize.ljust(37, '.')} #{humanized_money_with_symbol(@balance_due.to_i / 100 ).rjust(12,'.')}" %>
+              <%= "#{'balance_due'.humanize.ljust(37, '.')} #{humanized_money_with_symbol(Money.new(@balance_due)).rjust(12,'.')}" %>
             <% end %>
           </div>
         </div>
 
-        <% if ((["offer accepted","enrolled"].include? @current_application_status) && (@balance_due > 0)) %>
+        <% if fee_due.zero? && ["offer accepted", "enrolled"].include?(@current_application_status) && @balance_due.positive? %>
+          <% payable_balance = Money.new(@balance_due).to_s %>
           <div class="w-2/3">
             <p>Enter a payment up to the balance due amount:</p>
               <%= form_with url: make_payment_path, data: { turbo: false } do |f| %>
-                <%= f.number_field :amount, value: "#{@balance_due.to_i / 100 }", within: 1..10000, required: true %>
+                <%= f.number_field :amount, value: payable_balance, min: "0.01", max: payable_balance, step: "0.01", required: true %>
                 <div class="actions">
                   <%= f.submit "Pay Now"%>
                 </div>
@@ -207,7 +210,7 @@
                     <%= "Status: #{transaction_status_message(payment.transaction_status)}" %>
                   </p>
                   <p>
-                    <%= "Amount: #{humanized_money_with_symbol(payment.total_amount.to_f / 100 )}" %>
+                    <%= "Amount: #{humanized_money_with_symbol(Money.new(payment.total_amount.to_i))}" %>
                   </p>
                   <p>
                     <%= "Date: #{Time.parse(payment.transaction_date).strftime("%b %e, %Y at %l:%M %p")}" %>
@@ -234,7 +237,7 @@
           <% elsif fin_aid_status.count("awarded") == fin_aid_status.count %>
             <div class="card-deck">
               <div class="max-w-sm rounded overflow-hidden shadow-lg">
-                <p class="mx-2">Status: awarded -- <%= "Amount: #{humanized_money_with_symbol(@finaids_ttl.to_i / 100 )}" %>
+                <p class="mx-2">Status: awarded -- <%= "Amount: #{humanized_money_with_symbol(Money.new(@finaids_ttl))}" %>
                 </p>
               </div>
             </div>

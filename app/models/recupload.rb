@@ -64,7 +64,7 @@ class Recupload < ApplicationRecord
 
   def update_enrollment_status
     enrollment = Recommendation.find(recommendation_id).enrollment
-    if !enrollment.application_fee_required || Payment.where(user_id: enrollment.user_id).status1_current_camp_payments.exists?
+    if !enrollment.application_fee_required || enrollment.application_fee_paid?
       enrollment.transition_application_status!("application complete")
     end
   end

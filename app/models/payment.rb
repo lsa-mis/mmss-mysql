@@ -95,22 +95,24 @@ class Payment < ApplicationRecord
     @current_enrollment = user.enrollments.current_camp_year_applications.last
     return unless @current_enrollment
 
-    # Check if this is the first payment (when required)
-    first_successful_payment = user.payments.status1_current_camp_payments.count == 1
+    return unless @current_enrollment.campyear == camp_year
 
-    if @current_enrollment.application_fee_required &&
-        first_successful_payment &&
-        @current_enrollment.can_transition_application_status?("submitted")
+    status = @current_enrollment.application_status
+    if status.blank? && required_fee_paid?
       RegistrationMailer.app_complete_email(user).deliver_now
-      if @current_enrollment.recommendation.present? && @current_enrollment.recommendation.recupload.present?
-        if @current_enrollment.can_transition_application_status?("application complete")
-          @current_enrollment.transition_application_status!("application complete")
-        end
-      else
-        @current_enrollment.transition_application_status!("submitted")
-      end
-    elsif balance_due == 0 && @current_enrollment.camp_doc_form_completed
+      @current_enrollment.transition_application_status!(recommendation_received? ? "application complete" : "submitted")
+    elsif @current_enrollment.camp_doc_form_completed && balance_due.zero?
       @current_enrollment.auto_enroll_if_ready!
+    elsif status == "submitted" && recommendation_received? && required_fee_paid?
+      @current_enrollment.transition_application_status!("application complete")
     end
+  end
+
+  def required_fee_paid?
+    @current_enrollment.application_fee_required? && @current_enrollment.application_fee_paid?
+  end
+
+  def recommendation_received?
+    @current_enrollment.recommendation&.recupload.present?
   end
 end

@@ -43,23 +43,14 @@ module ApplicantState
     @current_enrollment.user.payments.status1_current_camp_payments.pluck(:total_amount).map(&:to_i).sum
   end
 
-  # def total_cost
-  #   cost_sessions_ttl + cost_activities_ttl + CampConfiguration.active_camp_fee_cents
-  # end
   def total_cost
-    base_cost = cost_sessions_ttl + cost_activities_ttl
-    active_camp = CampConfiguration.active.first
-
-    # Include application fee only if it was required for this enrollment
-    if @current_enrollment.application_fee_required
-      base_cost + active_camp&.application_fee_cents.to_i
-    else
-      base_cost
-    end
+    cost_sessions_ttl + cost_activities_ttl + @current_enrollment.application_fee_cents
   end
 
   def balance_due
-    total_cost.to_i - finaids_awarded_ttl.to_i - ttl_paid.to_i
+    # Excess camp aid cannot pay the application fee. Actual payments can
+    # still produce a credit balance, including on historical accounts.
+    [total_cost - finaids_awarded_ttl, @current_enrollment.application_fee_cents].max - ttl_paid
   end
 
   def assigned_sessions_ids

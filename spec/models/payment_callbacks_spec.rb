@@ -46,6 +46,28 @@ RSpec.describe "Payment callbacks", type: :model do
     expect(enrollment.application_status_updated_on).to eq(Date.current)
   end
 
+  context "with a partial fee payment already marked submitted by the previous callback" do
+    before do
+      build_payment(total_amount: "400").save!
+      enrollment.update!(application_status: "submitted")
+      create(:recupload, recommendation: create(:recommendation, enrollment: enrollment))
+    end
+
+    it "completes the application when the final payment clears without sending another submission email" do
+      expect(enrollment.reload.application_status).to eq("submitted")
+      expect(RegistrationMailer).not_to receive(:app_complete_email)
+      build_payment(total_amount: "600").save!
+      expect(enrollment.reload.application_status).to eq("application complete")
+    end
+
+    it "preserves a later admissions decision when the remaining fee is paid" do
+      enrollment.update!(application_status: "offer accepted")
+      expect(RegistrationMailer).not_to receive(:app_complete_email)
+      build_payment(total_amount: "600").save!
+      expect(enrollment.reload.application_status).to eq("offer accepted")
+    end
+  end
+
   it "does not change status on subsequent successful payments (until enrolled condition met)" do
     enrollment.update!(application_fee_required: true)
     create(:payment, user: user, transaction_status: "1", camp_year: camp_config.camp_year)
