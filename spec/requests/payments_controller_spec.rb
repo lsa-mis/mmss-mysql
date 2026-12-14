@@ -15,7 +15,7 @@ RSpec.describe PaymentsController, type: :request do
   let(:user) { create(:user, :with_applicant_detail) }
   let!(:enrollment) { create(:enrollment, user: user, campyear: camp_config.camp_year) }
 
-  # Order number format sent to/from Nelnet: email prefix + '-' + user id
+  # Outstanding orders from before the per-checkout order numbers used this format.
   let(:order_number) { "#{user.email.partition("@").first}-#{user.id}" }
 
   # Stub Nelnet credentials so production is never used (QA selector + fake prod URL).
@@ -35,25 +35,6 @@ RSpec.describe PaymentsController, type: :request do
     )
   end
 
-  # Hardcoded independently of PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER so a
-  # field-order drift in the controller fails these examples. Concatenate these nine
-  # redirectUrlParameters fields plus orderType, then timestamp, then the signing key.
-  # Hash params["orderType"] as the live value (.to_s), not a forced empty string.
-  # A captured QA return query should replace this synthetic hash once one is available.
-  def expected_nelnet_receipt_signature_param_order
-    %w[
-      transactionType transactionStatus transactionId transactionTotalAmount transactionDate
-      transactionAcountType transactionResultCode transactionResultMessage orderNumber orderType
-    ]
-  end
-
-  def nelnet_receipt_hash_for(params_hash, signing_key: nelnet_credentials.NELNET_SERVICE[:DEVELOPMENT_KEY])
-    payload = expected_nelnet_receipt_signature_param_order.map { |k| params_hash[k].to_s }.join +
-      params_hash["timestamp"].to_s +
-      signing_key
-    Digest::SHA256.hexdigest(payload)
-  end
-
   def nelnet_redirect_query(location)
     Rack::Utils.parse_query(URI.parse(location).query)
   end
@@ -62,19 +43,18 @@ RSpec.describe PaymentsController, type: :request do
   def nelnet_receipt_params(overrides = {})
     ov = overrides.stringify_keys
     base = {
-      "transactionType" => "1",
       "transactionStatus" => "1",
-      "transactionId" => ov["transactionId"] || "TXN-#{SecureRandom.hex(4)}",
+      "transactionId" => "TXN-#{SecureRandom.hex(4)}",
       "transactionTotalAmount" => "10000",
+      "orderNumber" => order_number,
+      "orderType" => "MMSS Univ of Michigan",
+      "timestamp" => "1771827677567",
       "transactionDate" => "202602230121",
       "transactionAcountType" => "MASTERCARD",
       "transactionResultCode" => "",
-      "transactionResultMessage" => "Approved",
-      "orderNumber" => order_number,
-      "orderType" => "MMSS Univ of Michigan",
-      "timestamp" => "1771827677567"
+      "transactionResultMessage" => "Approved"
     }.merge(ov.except("hash"))
-    base["hash"] = ov.fetch("hash", nelnet_receipt_hash_for(base))
+    base["hash"] = ov.fetch("hash") { Digest::SHA256.hexdigest(base.values.join + "dev-key") }
     base
   end
 
@@ -120,12 +100,13 @@ RSpec.describe PaymentsController, type: :request do
         expect(raw_query).to include("redirectUrl=#{CGI.escape(nelnet_redirect_url)}")
 
         query = nelnet_redirect_query(location)
-        expect(query["orderNumber"]).to eq(order_number)
+        expect(query["orderNumber"]).to eq(PaymentRequest.last.order_number)
         expect(query["orderType"]).to eq("MMSS Univ of Michigan")
         expect(query["orderDescription"]).to eq("MMSS Conference Fees")
         expect(query["amountDue"]).to eq("10000") # 100 dollars -> 10000 cents
         expect(query["redirectUrl"]).to eq(nelnet_redirect_url)
-        expect(query["redirectUrlParameters"]).to eq(PaymentsController::NELNET_REDIRECT_URL_PARAMETERS.join(","))
+        expect(query["redirectUrlParameters"]).to eq(%w[transactionStatus transactionId transactionTotalAmount orderNumber orderType
+          transactionDate transactionAcountType transactionResultCode transactionResultMessage].join(","))
         expect(query["timestamp"]).to be_present
         expect(query["hash"]).to be_present
         expect(query).not_to have_key("key")
@@ -149,7 +130,8 @@ RSpec.describe PaymentsController, type: :request do
 
         pr = PaymentRequest.last
         expect(pr.user_id).to eq(user.id)
-        expect(pr.order_number).to eq(order_number)
+        expect(pr.order_number.length).to eq(32)
+        expect(pr.order_number).to end_with("-#{user.id}")
         expect(pr.amount_cents).to eq(10_000)
         expect(pr.camp_year).to eq(camp_config.camp_year)
         expect(pr.request_timestamp).to be_a(Integer)
@@ -181,7 +163,7 @@ RSpec.describe PaymentsController, type: :request do
         expect(location).to start_with("#{nelnet_payment_url}?")
         query = nelnet_redirect_query(location)
         expect(query["redirectUrl"]).to eq(nelnet_redirect_url)
-        expect(query["orderNumber"]).to eq(order_number)
+        expect(query["orderNumber"]).to eq(PaymentRequest.last.order_number)
         expect(query["amountDue"]).to eq("12300")
         expect(query["hash"]).to be_present
         expect(URI.parse(location).query).to include("redirectUrl=#{CGI.escape(nelnet_redirect_url)}")
@@ -195,7 +177,7 @@ RSpec.describe PaymentsController, type: :request do
         }.not_to change(PaymentRequest, :count)
 
         expect(response).to redirect_to(all_payments_path)
-        expect(flash[:alert]).to include("whole dollar amount")
+        expect(flash[:alert]).to include("positive payment")
       end
 
       it "rejects a negative amount without raising" do
@@ -204,7 +186,7 @@ RSpec.describe PaymentsController, type: :request do
         }.not_to raise_error
 
         expect(response).to redirect_to(all_payments_path)
-        expect(flash[:alert]).to include("whole dollar amount")
+        expect(flash[:alert]).to include("positive payment")
         expect(PaymentRequest.count).to eq(0)
       end
 
@@ -223,7 +205,7 @@ RSpec.describe PaymentsController, type: :request do
         }.not_to change(PaymentRequest, :count)
 
         expect(response).to redirect_to(all_payments_path)
-        expect(flash[:alert]).to include("whole dollar amount")
+        expect(flash[:alert]).to include("positive payment")
       end
 
       it "rejects an in-range amount that is not the application fee on the unpaid-fee path" do
@@ -236,10 +218,38 @@ RSpec.describe PaymentsController, type: :request do
       end
     end
 
-    it "keeps the receipt signature field order independent of a drifting controller constant" do
-      expect(PaymentsController::NELNET_RECEIPT_SIGNATURE_PARAM_ORDER).to eq(
-        expected_nelnet_receipt_signature_param_order
-      )
+    it "charges the exact application fee even when awarded aid exceeds current camp charges" do
+      camp_config.update!(application_fee_cents: 10_050)
+      create(:financial_aid, enrollment: enrollment, amount_cents: 2500, status: "awarded")
+      expect { post make_payment_path, params: {amount: "100"} }.not_to change(PaymentRequest, :count)
+      expect { post make_payment_path, params: {amount: "100.50"} }.to change(PaymentRequest, :count).by(1)
+      expect(PaymentRequest.last.amount_cents).to eq(10_050)
+      expect(nelnet_redirect_query(response.location)["amountDue"]).to eq("10050")
+    end
+
+    it "collects only the outstanding application fee after a partial manual payment" do
+      camp_config.update!(application_fee_cents: 10_050)
+      create(:payment, user: user, camp_year: camp_config.camp_year, total_amount: "2500")
+      expect(enrollment.reload.application_fee_paid?).to be(false)
+      expect(enrollment.application_status).to be_blank
+      post make_payment_path, params: {amount: "75.50"}
+      attempt = PaymentRequest.last
+      expect(attempt.amount_cents).to eq(7550)
+
+      get payment_receipt_path, params: nelnet_receipt_params_for_payment_request(attempt)
+      expect(enrollment.reload.application_fee_paid?).to be(true)
+      expect(enrollment.application_status).to eq("submitted")
+    end
+
+    it "accepts a final one-cent balance and rejects excessive precision" do
+      enrollment.update!(application_fee_required: false)
+      session = create(:camp_occurrence, camp_configuration: camp_config, cost_cents: 101)
+      create(:session_assignment, :accepted, enrollment: enrollment, camp_occurrence: session)
+      create(:payment, user: user, camp_year: camp_config.camp_year, total_amount: "100")
+      expect { post make_payment_path, params: {amount: "0.011"} }.not_to change(PaymentRequest, :count)
+      expect { post make_payment_path, params: {amount: "0.02"} }.not_to change(PaymentRequest, :count)
+      expect { post make_payment_path, params: {amount: "0.01"} }.to change(PaymentRequest, :count).by(1)
+      expect(PaymentRequest.last.amount_cents).to eq(1)
     end
   end
 
@@ -409,6 +419,19 @@ RSpec.describe PaymentsController, type: :request do
       end
     end
 
+    it "links an outstanding legacy order by amount and camp year" do
+      legacy_request = PaymentRequest.find_by!(user: user, order_number: order_number)
+      legacy_request.update!(amount_cents: 5000)
+      old_year = create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
+        camp_year: camp_config.camp_year - 1)
+      expected = create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
+        camp_year: camp_config.camp_year)
+      get payment_receipt_path, params: nelnet_receipt_params("transactionId" => "legacy-order")
+      expect(expected.reload.payment.transaction_id).to eq("legacy-order")
+      expect(legacy_request.reload.payment_id).to be_nil
+      expect(old_year.reload.payment_id).to be_nil
+    end
+
     context "Nelnet callback log" do
       it "creates a NelnetCallbackLog for every request to payment_receipt" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
@@ -454,13 +477,17 @@ RSpec.describe PaymentsController, type: :request do
         expect(response).to redirect_to(new_user_session_path)
       end
 
+      it "does not credit a signed, explicitly non-payment transaction" do
+        params = nelnet_receipt_params("transactionType" => "2")
+        expect { get payment_receipt_path, params: params }.not_to change(Payment, :count)
+        expect(flash[:alert]).to include("Unable to verify")
+      end
+
       it "rejects a hash computed with a different field order" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
         params = nelnet_receipt_params("transactionId" => "wrong-order-1")
-        shuffled = expected_nelnet_receipt_signature_param_order.rotate
-        payload = shuffled.map { |k| params[k].to_s }.join + params["timestamp"].to_s +
-          nelnet_credentials.NELNET_SERVICE[:DEVELOPMENT_KEY]
-        params["hash"] = Digest::SHA256.hexdigest(payload)
+        shuffled = params.except("hash").values.rotate
+        params["hash"] = Digest::SHA256.hexdigest(shuffled.join + "dev-key")
 
         expect {
           get payment_receipt_path, params: params
@@ -483,6 +510,39 @@ RSpec.describe PaymentsController, type: :request do
 
         expect(response).to redirect_to(new_user_session_path)
       end
+    end
+  end
+
+  describe "the ITS staging return layout" do
+    let(:user) { create(:user, :with_applicant_detail, id: 90_741) }
+    let!(:attempt) do
+      create(:payment_request, user: user, order_number: "example-90741", amount_cents: 10_050, camp_year: camp_config.camp_year)
+    end
+    # Fixed digest computed independently using the test key. The December QA
+    # captures put hash in the middle of the wire query and omit transactionType.
+    let(:query) do
+      "transactionStatus=1&transactionId=71000241&transactionTotalAmount=10050&orderNumber=example-90741" \
+        "&orderType=MMSS+Univ+of+Michigan&timestamp=1796923167844" \
+        "&hash=4073a58c6cf13b4ab6d47e8d13e82bb5dac9a3c95057253ffc57be827f6b9f02" \
+        "&transactionDate=202612101219&transactionAcountType=VISA&transactionResultCode=1" \
+        "&transactionResultMessage=This+transaction+has+been+approved."
+    end
+
+    before { allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials) }
+
+    it "records and links a verified payment once, including when its browser return is refreshed" do
+      get "#{payment_receipt_path}?#{query}"
+      expect(attempt.reload.payment).to have_attributes(transaction_type: "1", total_amount: "10050",
+        transaction_id: "71000241", result_message: "This transaction has been approved.")
+      expect { get "#{payment_receipt_path}?#{query}" }.not_to change(Payment, :count)
+    end
+
+    it "rejects an altered status or ambiguous duplicate fields" do
+      [query.sub("transactionStatus=1", "transactionStatus=2"), query + "&transactionStatus=1"].each do |invalid|
+        expect { get "#{payment_receipt_path}?#{invalid}" }.not_to change(Payment, :count)
+        expect(flash[:alert]).to include("Unable to verify")
+      end
+      expect(attempt.reload.payment_id).to be_nil
     end
   end
 
@@ -535,7 +595,7 @@ RSpec.describe PaymentsController, type: :request do
 
       expect(Payment.count).to eq(1)
       payment = Payment.find_by(transaction_id: "432051518")
-      expect(payment.user_account).to eq(order_number)
+      expect(payment.user_account).to eq(pr.order_number)
 
       # 3. PaymentRequest should now be linked to Payment
       pr.reload
@@ -580,7 +640,7 @@ RSpec.describe PaymentsController, type: :request do
       expect(pr.payment_id).to eq(Payment.last.id)
     end
 
-    it "links oldest unmatched PaymentRequest when multiple exist for same order_number" do
+    it "links only the checkout that returned when two attempts have the same amount" do
       # Two payment attempts (e.g. user clicked Pay twice)
       post make_payment_path, params: {amount: "100"}
       first_pr = PaymentRequest.last
@@ -588,17 +648,19 @@ RSpec.describe PaymentsController, type: :request do
       second_pr = PaymentRequest.last
       expect(PaymentRequest.unmatched.count).to eq(2)
 
-      # One return from Nelnet (matches oldest outstanding request for this user, order, and amount)
+      expect(second_pr.order_number).not_to eq(first_pr.order_number)
       receipt_params = nelnet_receipt_params_for_payment_request(
-        first_pr,
+        second_pr,
         "transactionId" => "single-return"
       )
       get payment_receipt_path, params: receipt_params
 
       first_pr.reload
       second_pr.reload
-      expect(first_pr.payment_id).to eq(Payment.last.id)
-      expect(second_pr.payment_id).to be_nil
+      expect(second_pr.payment_id).to eq(Payment.last.id)
+      expect(first_pr.payment_id).to be_nil
+      get payment_receipt_path, params: receipt_params
+      expect(first_pr.reload.payment_id).to be_nil
     end
   end
 
@@ -616,15 +678,28 @@ RSpec.describe PaymentsController, type: :request do
         expect(flash[:alert]).to include("Complete your application details")
       end
 
-      it "renders successfully once the application is ready for payment" do
-        enrollment.course_preferences.order(:id).each.with_index(1) do |preference, ranking|
-          preference.update!(ranking: ranking)
-        end
+      it "offers the exact unpaid fee after a declined attempt" do
+        enrollment.course_preferences.order(:id).each.with_index(1) { |pref, rank| pref.update!(ranking: rank) }
         create(:recommendation, enrollment: enrollment)
+        camp_config.update!(application_fee_cents: 10_050)
+        create(:payment, user: user, camp_year: camp_config.camp_year, transaction_status: "2", transaction_id: "declined-1")
 
         get all_payments_path
-
         expect(response).to have_http_status(:ok)
+        expect(response.body).to include(make_payment_path(amount: "100.50"), "declined-1")
+      end
+
+      it "renders the exact outstanding balance as the maximum tuition payment" do
+        enrollment.course_preferences.order(:id).each.with_index(1) { |pref, rank| pref.update!(ranking: rank) }
+        create(:recommendation, enrollment: enrollment)
+        enrollment.update!(application_fee_required: false)
+        session = create(:camp_occurrence, camp_configuration: camp_config, cost_cents: 1275)
+        create(:session_assignment, :accepted, enrollment: enrollment, camp_occurrence: session)
+        enrollment.update!(application_status: "offer accepted")
+        get all_payments_path
+        expect(response).to have_http_status(:ok)
+        amount = Nokogiri::HTML(response.body).at_css("input[name=amount]")
+        expect(%w[min step max value].map { |key| amount[key] }).to eq(%w[0.01 0.01 12.75 12.75])
       end
     end
 

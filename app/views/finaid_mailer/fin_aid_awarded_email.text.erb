@@ -4,7 +4,7 @@ Hello <%= "#{@student.firstname} #{@student.lastname}" %>,
 Thank you for your interest in the Michigan Math and Science Scholars program! We are pleased to inform you that you have been awarded financial aid in the amount of <%= humanized_money_with_symbol(@finaid.amount) %>.
 
 <% unless @balance_due <= 0 %>
-Your remaining balance is <%= humanized_money_with_symbol(@balance_due / 100) %>.
+Your remaining balance is <%= humanized_money_with_symbol(Money.new(@balance_due)) %>.
 <% if @finaid.payments_deadline.present? %>
 To finalize your enrollment, please log in to your student portal and pay your balance by <%= @finaid.payments_deadline.strftime("%B %d, %Y") %>.
 <% else %>

@@ -95,12 +95,10 @@ class Payment < ApplicationRecord
     @current_enrollment = user.enrollments.current_camp_year_applications.last
     return unless @current_enrollment
 
-    # Check if this is the first payment (when required)
-    first_successful_payment = user.payments.status1_current_camp_payments.count == 1
+    return unless @current_enrollment.campyear == camp_year
 
-    if @current_enrollment.application_fee_required &&
-        first_successful_payment &&
-        @current_enrollment.can_transition_application_status?("submitted")
+    if @current_enrollment.application_status.blank? && @current_enrollment.application_fee_required? &&
+        @current_enrollment.application_fee_paid?
       RegistrationMailer.app_complete_email(user).deliver_now
       if @current_enrollment.recommendation.present? && @current_enrollment.recommendation.recupload.present?
         if @current_enrollment.can_transition_application_status?("application complete")

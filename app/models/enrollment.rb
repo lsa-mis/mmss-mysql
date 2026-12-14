@@ -178,8 +178,20 @@ class Enrollment < ApplicationRecord
       recommendation_requested?
   end
 
+  def application_fee_cents
+    application_fee_required? ? CampConfiguration.active_camp_fee_cents.to_i : 0
+  end
+
+  def application_fee_due_cents
+    fee = application_fee_cents
+    return 0 if fee.zero?
+
+    paid = Payment.where(user_id: user_id, camp_year: campyear, transaction_status: "1").sum(:total_amount).to_i
+    [fee - [paid, 0].max, 0].max
+  end
+
   def application_fee_paid?
-    user.payments.status1_current_camp_payments.exists?
+    application_fee_due_cents.zero?
   end
 
   def last_name

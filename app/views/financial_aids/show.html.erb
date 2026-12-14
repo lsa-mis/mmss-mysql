@@ -20,7 +20,7 @@
 <% elsif fin_aid_status.count("awarded") == fin_aid_status.count %>
   <p>
     <strong>Amount:</strong>
-    <%= humanized_money_with_symbol(@financial_aid.pluck(:amount_cents).sum.to_i / 100 ) %>
+    <%= humanized_money_with_symbol(Money.new(@financial_aid.pluck(:amount_cents).sum)) %>
   </p>
   <p>
     <strong>Status:</strong>
@@ -29,7 +29,7 @@
 <% elsif fin_aid_status.count("pending") == fin_aid_status.count %>
   <p>
     <strong>Amount:</strong>
-    <%= humanized_money_with_symbol(@financial_aid.pluck(:amount_cents).sum.to_i / 100 ) %>
+    <%= humanized_money_with_symbol(Money.new(@financial_aid.pluck(:amount_cents).sum)) %>
   </p>
   <p>
     <strong>Status:</strong>
