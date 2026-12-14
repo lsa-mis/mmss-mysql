@@ -67,11 +67,6 @@ RSpec.describe PaymentsController, type: :request do
   end
 
   before do
-    CampConfiguration.update_all(active: false)
-    camp_config.update(active: true)
-    allow(CampConfiguration).to receive(:active_camp_year).and_return(camp_config.camp_year)
-    allow(CampConfiguration).to receive(:active).and_return(CampConfiguration.where(id: camp_config.id))
-    allow_any_instance_of(ApplicationHelper).to receive(:current_camp_fee).and_return(camp_config.application_fee_cents)
     allow_any_instance_of(ApplicationHelper).to receive(:registration_open?).and_return(false)
     allow_any_instance_of(ApplicationHelper).to receive(:new_registration_closed?).and_return(false)
   end
@@ -167,6 +162,16 @@ RSpec.describe PaymentsController, type: :request do
         expect(query["amountDue"]).to eq("12300")
         expect(query["hash"]).to be_present
         expect(URI.parse(location).query).to include("redirectUrl=#{CGI.escape(nelnet_redirect_url)}")
+      end
+    end
+
+    context "without a current enrollment" do
+      let(:enrollment) { nil }
+
+      it "redirects the applicant home without starting checkout" do
+        expect { post make_payment_path, params: {amount: "100.00"} }.not_to change(PaymentRequest, :count)
+        expect(response).to redirect_to(root_url)
+        expect(flash[:alert]).to include("No current enrollment")
       end
     end
 
@@ -268,11 +273,100 @@ RSpec.describe PaymentsController, type: :request do
   # Payment cycle: payment_receipt (inbound FROM Nelnet)
   # ---------------------------------------------------------------------------
   describe "payment_receipt (inbound from Nelnet)" do
+    let!(:attempt) do
+      create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
+        request_timestamp: 1_771_827_677_567, camp_year: camp_config.camp_year)
+    end
+
     before do
       sign_in user
       allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials)
-      create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
-        request_timestamp: 1_771_827_677_567, camp_year: camp_config.camp_year)
+    end
+
+    context "when a receipt cannot be verified" do
+      def expect_rejected_receipt(&request)
+        expect(&request).to change(NelnetCallbackLog, :count).by(1)
+        expect(response).to redirect_to(new_user_session_path)
+        expect(flash[:alert]).to include("Unable to verify payment")
+        expect(Payment.count).to eq(0)
+        expect(attempt.reload.payment_id).to be_nil
+        expect(enrollment.reload.application_fee_due_cents).to eq(10_000)
+        expect(ActionMailer::Base.deliveries).to be_empty
+      end
+
+      it "rejects a missing signature" do
+        expect_rejected_receipt { get payment_receipt_path, params: nelnet_receipt_params.except("hash") }
+      end
+
+      it "rejects a malformed signature" do
+        expect_rejected_receipt { get payment_receipt_path, params: nelnet_receipt_params("hash" => "z" * 64) }
+      end
+
+      it "rejects a signed amount that differs from the checkout by one cent" do
+        expect_rejected_receipt do
+          get payment_receipt_path, params: nelnet_receipt_params("transactionTotalAmount" => "9999")
+        end
+      end
+
+      it "rejects a POST that mixes a signed form with query parameters" do
+        expect_rejected_receipt do
+          post "#{payment_receipt_path}?transactionStatus=1", params: nelnet_receipt_params
+        end
+      end
+
+      it "rejects a form with unescaped non-ASCII bytes even if its decoded fields are signed" do
+        fields = nelnet_receipt_params("transactionResultMessage" => "Approuvé")
+        body = URI.encode_www_form(fields).sub("%C3%A9", "é")
+        expect_rejected_receipt do
+          post payment_receipt_path, params: body, headers: {"CONTENT_TYPE" => "application/x-www-form-urlencoded"}
+        end
+      end
+    end
+
+    context "when an approved payment cannot be saved" do
+      it "preserves the audit record and allows a corrected receipt after a validation failure" do
+        # The gateway can verify a receipt without a date, but Payment requires it.
+        invalid = nelnet_receipt_params("transactionId" => "missing-date", "transactionDate" => "")
+        expect { get payment_receipt_path, params: invalid }.to change(NelnetCallbackLog, :count).by(1)
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to eq("Unable to record payment.")
+        expect(NelnetCallbackLog.last).to have_attributes(transaction_id: "missing-date", order_number: order_number,
+          transaction_status: "1", transaction_total_amount: "10000")
+        expect(Payment.count).to eq(0)
+        expect(attempt.reload.payment_id).to be_nil
+        expect(enrollment.reload.application_status).to be_blank
+        expect(enrollment.application_fee_due_cents).to eq(10_000)
+        expect(ActionMailer::Base.deliveries).to be_empty
+
+        corrected = nelnet_receipt_params("transactionId" => "missing-date")
+        expect { get payment_receipt_path, params: corrected }.to change(Payment, :count).by(1)
+          .and change { ActionMailer::Base.deliveries.size }.by(1)
+        expect(attempt.reload.payment.transaction_id).to eq("missing-date")
+        expect(enrollment.reload.application_fee_due_cents).to eq(0)
+      end
+
+      it "reports a failed save if a duplicate insert has no recoverable payment" do
+        allow(Payment).to receive(:create).and_raise(ActiveRecord::RecordNotUnique)
+
+        expect { get payment_receipt_path, params: nelnet_receipt_params }.not_to change(Payment, :count)
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:alert]).to eq("Unable to record payment.")
+        expect(attempt.reload.payment_id).to be_nil
+        expect(ActionMailer::Base.deliveries).to be_empty
+      end
+
+      it "rolls back the new payment but retains the callback if the checkout link fails validation" do
+        allow_any_instance_of(PaymentRequest).to receive(:update!).and_raise(ActiveRecord::RecordInvalid.new(attempt))
+        params = nelnet_receipt_params("transactionId" => "failed-link")
+
+        expect { get payment_receipt_path, params: params }.not_to change(Payment, :count)
+        expect(response).to have_http_status(422)
+        expect(NelnetCallbackLog.find_by!(transaction_id: "failed-link").order_number).to eq(order_number)
+        expect(attempt.reload.payment_id).to be_nil
+        expect(enrollment.reload.application_status).to be_blank
+        expect(enrollment.application_fee_due_cents).to eq(10_000)
+        expect(ActionMailer::Base.deliveries).to be_empty
+      end
     end
 
     context "when transaction is successful (transactionStatus=1)" do
@@ -340,6 +434,42 @@ RSpec.describe PaymentsController, type: :request do
     end
 
     context "duplicate transactionId" do
+      it "links an existing unlinked payment without applying the credit or sending mail again" do
+        payment = create(:payment, user: user, user_account: order_number, total_amount: "10000",
+          camp_year: camp_config.camp_year)
+        params = nelnet_receipt_params("transactionId" => payment.transaction_id)
+
+        expect { get payment_receipt_path, params: params }.not_to change { [Payment.count, ActionMailer::Base.deliveries.size] }
+        expect(attempt.reload.payment).to eq(payment)
+        expect(flash[:notice]).to include("successfully recorded")
+      end
+
+      it "does not reuse a matching payment already linked to a different checkout" do
+        payment = create(:payment, user: user, user_account: order_number, total_amount: "10000",
+          camp_year: camp_config.camp_year)
+        original = create(:payment_request, user: user, payment: payment, order_number: "other-#{user.id}")
+        params = nelnet_receipt_params("transactionId" => payment.transaction_id)
+
+        expect { get payment_receipt_path, params: params }.not_to change(Payment, :count)
+        expect(flash[:alert]).to eq("Payment receipt could not be verified")
+        expect(original.reload.payment).to eq(payment)
+        expect(attempt.reload.payment_id).to be_nil
+      end
+
+      it "rejects a competing payment with the same transaction ID but a different amount" do
+        other = create(:payment, user: user, user_account: order_number, total_amount: "5000",
+          camp_year: camp_config.camp_year)
+        # The first read misses the competing insert. The uniqueness check then sees it.
+        allow(Payment).to receive(:find_by).with(transaction_id: other.transaction_id).and_return(nil)
+        params = nelnet_receipt_params("transactionId" => other.transaction_id)
+
+        expect { get payment_receipt_path, params: params }.not_to change(Payment, :count)
+        expect(flash[:alert]).to eq("Payment receipt could not be verified")
+        expect(attempt.reload.payment_id).to be_nil
+        expect(other.reload.total_amount).to eq("5000")
+        expect(enrollment.reload.application_fee_due_cents).to eq(5000)
+      end
+
       it "does not create a second Payment and redirects to all_payments" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
         params = nelnet_receipt_params("transactionId" => "dup-123")
@@ -420,6 +550,18 @@ RSpec.describe PaymentsController, type: :request do
     end
 
     context "Nelnet callback log" do
+      it "logs an audit write failure and still credits the verified payment" do
+        allow(NelnetCallbackLog).to receive(:create!).and_raise(ActiveRecord::StatementInvalid, "audit unavailable")
+        allow(Rails.logger).to receive(:error).and_call_original
+
+        expect { get payment_receipt_path, params: nelnet_receipt_params }.to change(Payment, :count).by(1)
+        expect(Rails.logger).to have_received(:error).with(/Failed to log callback: audit unavailable/)
+        expect(response).to redirect_to(all_payments_path)
+        expect(flash[:notice]).to include("successfully recorded")
+        expect(attempt.reload.payment).to eq(Payment.last)
+        expect(enrollment.reload.application_fee_due_cents).to eq(0)
+      end
+
       it "creates a NelnetCallbackLog for every request to payment_receipt" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
         params = nelnet_receipt_params("transactionId" => "log-test-1")
@@ -588,6 +730,79 @@ RSpec.describe PaymentsController, type: :request do
     end
   end
 
+  describe "application fee checkout and return" do
+    before do
+      sign_in user
+      allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials)
+      enrollment.course_preferences.order(:id).each.with_index(1) { |pref, rank| pref.update!(ranking: rank) }
+      create(:recommendation, enrollment: enrollment)
+    end
+
+    it "credits the fee, submits the application, and delivers one confirmation even on refresh" do
+      get all_payments_path
+      expect(response).to have_http_status(:ok)
+      checkout_path = make_payment_path(amount: "100.00")
+      expect(Nokogiri::HTML(response.body).at_css("form[method='post'][action='#{checkout_path}']")).to be_present
+
+      expect { post checkout_path }.to change(PaymentRequest, :count).by(1)
+      expect(response).to have_http_status(:found)
+      expect(response.location).to start_with("#{nelnet_payment_url}?")
+      checkout = nelnet_redirect_query(response.location)
+      expect(checkout["amountDue"]).to eq("10000")
+      attempt = user.payment_requests.find_by!(order_number: checkout.fetch("orderNumber"))
+      expect(attempt.payment_id).to be_nil
+
+      receipt = nelnet_receipt_params(
+        "transactionId" => "71000321", "transactionTotalAmount" => checkout.fetch("amountDue"),
+        "orderNumber" => checkout.fetch("orderNumber"), "timestamp" => (checkout.fetch("timestamp").to_i + 104_000).to_s,
+        "transactionDate" => "202612141140", "transactionAcountType" => "VISA",
+        "transactionResultCode" => "1", "transactionResultMessage" => "This transaction has been approved."
+      )
+      # ITS puts the signature after the timestamp, before the card details.
+      details = receipt.extract!("transactionDate", "transactionAcountType", "transactionResultCode", "transactionResultMessage")
+      callback = "#{payment_receipt_path}?#{URI.encode_www_form(receipt.merge(details))}"
+      expect { get callback }.to change(Payment, :count).by(1)
+        .and change(NelnetCallbackLog, :count).by(1)
+        .and change { ActionMailer::Base.deliveries.size }.by(1)
+      expect(response).to redirect_to(all_payments_path)
+      expect(flash[:notice]).to include("successfully recorded")
+      expect(attempt.reload.payment).to have_attributes(user_id: user.id, transaction_id: "71000321",
+        transaction_status: "1", total_amount: "10000", account_type: "VISA", camp_year: camp_config.camp_year)
+      expect(enrollment.reload.application_status).to eq("submitted")
+      expect(enrollment.application_fee_due_cents).to eq(0)
+      expect(PaymentState.new(enrollment).balance_due).to eq(0)
+      mail = ActionMailer::Base.deliveries.last
+      expect(mail.to).to eq([user.email])
+      expect(mail.subject).to include("Confirmation of application")
+
+      follow_redirect!
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Transaction ID: 71000321", "Credit Card: VISA", "Accepted credit card (successful)")
+      expect(response.body).to match(/Amount: \$100(?:\.00)?\s*<\/p>/)
+      expect(Nokogiri::HTML(response.body).at_css("form[action^='#{make_payment_path}']")).to be_nil
+
+      expect { get callback }.not_to change { [Payment.count, ActionMailer::Base.deliveries.size] }
+      expect(response).to redirect_to(all_payments_path)
+      expect(NelnetCallbackLog.where(transaction_id: "71000321").count).to eq(2)
+    end
+
+    it "keeps the fee payable and sends no confirmation on a decline" do
+      post make_payment_path(amount: "100.00")
+      attempt = PaymentRequest.last
+      params = nelnet_receipt_params_for_payment_request(attempt,
+        "transactionStatus" => "2", "transactionResultMessage" => "Declined")
+      expect { get payment_receipt_path, params: params }.not_to change { ActionMailer::Base.deliveries.size }
+      expect(response).to redirect_to(all_payments_path)
+      expect(flash[:alert]).to include("not successful")
+      expect(attempt.reload.payment.transaction_status).to eq("2")
+      expect(enrollment.reload.application_status).to be_blank
+      expect(enrollment.application_fee_due_cents).to eq(10_000)
+      follow_redirect!
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Rejected credit card (declined)", make_payment_path(amount: "100.00"))
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Full payment cycle: request → redirect → return from Nelnet → Payment + link
   # ---------------------------------------------------------------------------
@@ -595,7 +810,6 @@ RSpec.describe PaymentsController, type: :request do
     before do
       sign_in user
       allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials)
-      allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
     end
 
     it "links PaymentRequest to Payment when user returns from Nelnet with matching orderNumber" do
@@ -639,7 +853,7 @@ RSpec.describe PaymentsController, type: :request do
       expect(pr.reload.payment_id).to eq(payment.id)
     end
 
-    it "on duplicate return (same transactionId), does not create second Payment but still links PaymentRequest if not yet linked" do
+    it "keeps the same payment linked when the browser repeats the callback" do
       post make_payment_path, params: {amount: "100"}
       pr = PaymentRequest.last
 
