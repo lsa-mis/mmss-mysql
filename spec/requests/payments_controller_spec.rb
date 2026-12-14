@@ -419,19 +419,6 @@ RSpec.describe PaymentsController, type: :request do
       end
     end
 
-    it "links an outstanding legacy order by amount and camp year" do
-      legacy_request = PaymentRequest.find_by!(user: user, order_number: order_number)
-      legacy_request.update!(amount_cents: 5000)
-      old_year = create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
-        camp_year: camp_config.camp_year - 1)
-      expected = create(:payment_request, user: user, order_number: order_number, amount_cents: 10_000,
-        camp_year: camp_config.camp_year)
-      get payment_receipt_path, params: nelnet_receipt_params("transactionId" => "legacy-order")
-      expect(expected.reload.payment.transaction_id).to eq("legacy-order")
-      expect(legacy_request.reload.payment_id).to be_nil
-      expect(old_year.reload.payment_id).to be_nil
-    end
-
     context "Nelnet callback log" do
       it "creates a NelnetCallbackLog for every request to payment_receipt" do
         allow_any_instance_of(Payment).to receive(:set_status).and_return(nil)
@@ -513,7 +500,7 @@ RSpec.describe PaymentsController, type: :request do
     end
   end
 
-  describe "the ITS staging return layout" do
+  describe "signed ITS return layouts" do
     let(:user) { create(:user, :with_applicant_detail, id: 90_741) }
     let!(:attempt) do
       create(:payment_request, user: user, order_number: "example-90741", amount_cents: 10_050, camp_year: camp_config.camp_year)
@@ -528,6 +515,15 @@ RSpec.describe PaymentsController, type: :request do
         "&transactionResultMessage=This+transaction+has+been+approved."
     end
 
+    # Independent test-key vector for the pre-refactor signature order.
+    let(:legacy_query) do
+      "transactionType=1&transactionStatus=1&transactionId=71000242&transactionTotalAmount=10050" \
+        "&transactionDate=202612101219&transactionAcountType=VISA&transactionResultCode=1" \
+        "&transactionResultMessage=This+transaction+has+been+approved.&orderNumber=example-90741" \
+        "&orderType=MMSS+Univ+of+Michigan&timestamp=1796923167844" \
+        "&hash=7050cdf37d9bee888659de977fde49263a533be90ca7f599fdc700d550dff5dd"
+    end
+
     before { allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials) }
 
     it "records and links a verified payment once, including when its browser return is refreshed" do
@@ -535,6 +531,29 @@ RSpec.describe PaymentsController, type: :request do
       expect(attempt.reload.payment).to have_attributes(transaction_type: "1", total_amount: "10050",
         transaction_id: "71000241", result_message: "This transaction has been approved.")
       expect { get "#{payment_receipt_path}?#{query}" }.not_to change(Payment, :count)
+    end
+
+    it "links an outstanding legacy checkout when its signed receipt uses the previous field order" do
+      attempt.update!(amount_cents: 5000)
+      old_year = create(:payment_request, user: user, order_number: attempt.order_number, amount_cents: 10_050,
+        camp_year: camp_config.camp_year - 1)
+      expected = create(:payment_request, user: user, order_number: attempt.order_number, amount_cents: 10_050,
+        camp_year: camp_config.camp_year)
+
+      expect { get "#{payment_receipt_path}?#{legacy_query}" }.to change(Payment, :count).by(1)
+      expect(expected.reload.payment).to have_attributes(transaction_id: "71000242", transaction_type: "1")
+      expect(attempt.reload.payment_id).to be_nil
+      expect(old_year.reload.payment_id).to be_nil
+    end
+
+    it "rejects a signed legacy receipt with its detail fields out of sequence" do
+      fields = URI.decode_www_form(legacy_query).to_h.except("hash")
+      fields["transactionDate"] = fields.delete("transactionDate")
+      fields["hash"] = Digest::SHA256.hexdigest(fields.values.join + "dev-key")
+
+      expect { get "#{payment_receipt_path}?#{URI.encode_www_form(fields)}" }.not_to change(Payment, :count)
+      expect(flash[:alert]).to include("Unable to verify")
+      expect(attempt.reload.payment_id).to be_nil
     end
 
     it "rejects an altered status or ambiguous duplicate fields" do

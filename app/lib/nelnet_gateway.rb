@@ -11,6 +11,11 @@ class NelnetGateway
   # ITS signs values without their names. Bind the names to the positions in the
   # merchant's return layout before using those values to record a payment.
   RECEIPT_ORDER = (REQUIRED_FIELDS + ["timestamp"] + DETAILS).freeze
+  # The previous verifier used this sequence for typed receipts on older orders.
+  LEGACY_RECEIPT_ORDER = %w[
+    transactionType transactionStatus transactionId transactionTotalAmount transactionDate
+    transactionAcountType transactionResultCode transactionResultMessage orderNumber orderType timestamp
+  ].freeze
 
   def initialize
     config = Rails.application.credentials.NELNET_SERVICE
@@ -44,7 +49,8 @@ class NelnetGateway
     # Some older orders requested an explicit type. Only a card payment ("1")
     # is supported, and the supplied value is part of the signature.
     return unless fields.fetch("transactionType", "1") == "1"
-    return unless fields.keys.without("transactionType") == RECEIPT_ORDER.intersection(fields.keys)
+    names = fields.keys
+    return unless names == LEGACY_RECEIPT_ORDER || names.without("transactionType") == RECEIPT_ORDER.intersection(names)
     return unless REQUIRED_FIELDS.all? { |name| fields[name].present? }
     return unless fields["orderType"] == ORDER_TYPE && fields["timestamp"]&.match?(/\A\d{13}\z/)
     return unless fields["transactionTotalAmount"].match?(/\A\d+\z/)
