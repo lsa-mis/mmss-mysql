@@ -50,7 +50,9 @@ class NelnetGateway
     # is supported, and the supplied value is part of the signature.
     return unless fields.fetch("transactionType", "1") == "1"
     names = fields.keys
-    return unless names == LEGACY_RECEIPT_ORDER || names.without("transactionType") == RECEIPT_ORDER.intersection(names)
+    # Only the exact legacy layout may include transactionType. Ignoring it
+    # in a modern receipt would allow signed values to cross field boundaries.
+    return unless names == LEGACY_RECEIPT_ORDER || names == RECEIPT_ORDER.intersection(names)
     return unless REQUIRED_FIELDS.all? { |name| fields[name].present? }
     return unless fields["orderType"] == ORDER_TYPE && fields["timestamp"]&.match?(/\A\d{13}\z/)
     return unless fields["transactionTotalAmount"].match?(/\A\d+\z/)

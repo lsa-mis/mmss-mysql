@@ -675,6 +675,19 @@ RSpec.describe PaymentsController, type: :request do
       expect { get "#{payment_receipt_path}?#{query}" }.not_to change(Payment, :count)
     end
 
+    it "rejects a signed modern receipt with a legacy type even when another checkout matches" do
+      other = create(:payment_request, user: user, order_number: attempt.order_number,
+        amount_cents: attempt.amount_cents, camp_year: attempt.camp_year)
+      get "#{payment_receipt_path}?#{query}"
+      expect(attempt.reload.payment.transaction_id).to eq("71000241")
+
+      mixed = nelnet_receipt_params_for_payment_request(other, "transactionType" => "1")
+      expect { get payment_receipt_path, params: mixed }.not_to change(Payment, :count)
+      expect(flash[:alert]).to include("Unable to verify")
+      expect(other.reload.payment_id).to be_nil
+      expect(PaymentState.new(enrollment).ttl_paid).to eq(10_050)
+    end
+
     it "links an outstanding legacy checkout when its signed receipt uses the previous field order" do
       attempt.update!(amount_cents: 5000)
       old_year = create(:payment_request, user: user, order_number: attempt.order_number, amount_cents: 10_050,

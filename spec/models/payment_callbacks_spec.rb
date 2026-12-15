@@ -24,6 +24,31 @@ RSpec.describe "Payment callbacks", type: :model do
     expect(enrollment.application_status_updated_on).to eq(Date.current)
   end
 
+  it "sends one confirmation when a second checkout completes during delivery" do
+    # Interleave the callbacks deterministically, without sleeping or sharing a test transaction across threads.
+    delivery = double("confirmation")
+    allow(RegistrationMailer).to receive(:app_complete_email).with(user).and_return(delivery)
+    deliveries = 0
+    allow(delivery).to receive(:deliver_now) do
+      deliveries += 1
+      build_payment(total_amount: "1000").save! if deliveries == 1
+    end
+
+    expect { build_payment(total_amount: "1000").save! }.to change(Payment, :count).by(2)
+    expect(enrollment.reload.application_status).to eq("submitted")
+    expect(deliveries).to eq(1)
+  end
+
+  it "rechecks a stale enrollment before claiming the submission" do
+    stale = Enrollment.find(enrollment.id)
+    enrollment.transition_application_status!("submitted")
+    allow(user.enrollments).to receive(:current_camp_year_applications).and_return([stale])
+
+    expect(RegistrationMailer).not_to receive(:app_complete_email)
+    build_payment(total_amount: "1000").save!
+    expect(enrollment.reload.application_status).to eq("submitted")
+  end
+
   it "on first successful payment + recupload sets application complete" do
     enrollment.update!(application_fee_required: true)
     # Create recommendation + recupload

@@ -95,17 +95,24 @@ class Payment < ApplicationRecord
     @current_enrollment = user.enrollments.current_camp_year_applications.last
     return unless @current_enrollment
 
-    return unless @current_enrollment.campyear == camp_year
+    # The receipt transaction has committed. Reload under lock so only the
+    # callback that moves a blank application forward sends confirmation.
+    send_confirmation = false
+    @current_enrollment.with_lock do
+      next unless @current_enrollment.campyear == camp_year
 
-    status = @current_enrollment.application_status
-    if status.blank? && required_fee_paid?
-      RegistrationMailer.app_complete_email(user).deliver_now
-      @current_enrollment.transition_application_status!(recommendation_received? ? "application complete" : "submitted")
-    elsif @current_enrollment.camp_doc_form_completed && balance_due.zero?
-      @current_enrollment.auto_enroll_if_ready!
-    elsif status == "submitted" && recommendation_received? && required_fee_paid?
-      @current_enrollment.transition_application_status!("application complete")
+      status = @current_enrollment.application_status
+      if status.blank? && required_fee_paid?
+        @current_enrollment.transition_application_status!(recommendation_received? ? "application complete" : "submitted")
+        send_confirmation = true
+      elsif @current_enrollment.camp_doc_form_completed && balance_due.zero?
+        @current_enrollment.auto_enroll_if_ready!
+      elsif status == "submitted" && recommendation_received? && required_fee_paid?
+        @current_enrollment.transition_application_status!("application complete")
+      end
     end
+
+    RegistrationMailer.app_complete_email(user).deliver_now if send_confirmation
   end
 
   def required_fee_paid?
