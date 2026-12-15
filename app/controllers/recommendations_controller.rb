@@ -37,10 +37,7 @@ class RecommendationsController < ApplicationController
 
     if @recommendation.save
       RecommendationMailer.with(recommendation: @recommendation).request_email.deliver_now
-      if @enrollment.application_status.blank? && @enrollment.application_fee_paid?
-        RegistrationMailer.app_complete_email(current_user).deliver_now
-        @enrollment.transition_application_status!("submitted")
-      end
+      @enrollment.advance_application!
       redirect_to root_path, notice: "Recommendation was successfully created and the email was sent.", status: :see_other
     else
       render :new, status: :unprocessable_content

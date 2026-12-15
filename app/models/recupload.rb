@@ -30,7 +30,7 @@ class Recupload < ApplicationRecord
   # Taken before validation (save runs validations inside its transaction) so the uniqueness
   # check below already sees a concurrently committed letter instead of failing on the index.
   before_validation :lock_recommendation, if: :will_save_change_to_recommendation_id?
-  after_create :update_enrollment_status
+  after_create_commit :update_enrollment_status
   # The emailed upload link is single-use: once a letter is in, the token is cleared. Fires on
   # create and on any (re)assignment of the recommendation, so the owner can never keep a live
   # link while holding a letter.
@@ -63,10 +63,7 @@ class Recupload < ApplicationRecord
   end
 
   def update_enrollment_status
-    enrollment = Recommendation.find(recommendation_id).enrollment
-    if !enrollment.application_fee_required || enrollment.application_fee_paid?
-      enrollment.transition_application_status!("application complete")
-    end
+    recommendation.enrollment&.advance_application!
   end
 
   def lock_recommendation

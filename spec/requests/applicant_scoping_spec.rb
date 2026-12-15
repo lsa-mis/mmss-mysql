@@ -82,6 +82,16 @@ RSpec.describe "Applicant-facing controllers scope records to the signed-in user
     let!(:recommendation_b) { create(:recommendation, enrollment: enrollment_b, organization: "Private School") }
     let(:recommendation_attributes) { {email: "rec@example.com", firstname: "Alan", lastname: "Turing", organization: "Bletchley"} }
 
+    it "confirms a fee-waived submission once, even after the letter arrives" do
+      enrollment_a.update!(application_fee_required: false)
+      expect(RegistrationMailer).to receive(:app_complete_email).with(user_a).once.and_call_original
+
+      post enrollment_recommendations_path(enrollment_a), params: {recommendation: recommendation_attributes}
+      expect(enrollment_a.reload.application_status).to eq("submitted")
+      create(:recupload, recommendation: enrollment_a.recommendation)
+      expect(enrollment_a.reload.application_status).to eq("application complete")
+    end
+
     it "keeps the applicant's own recommendation flow working" do
       get new_enrollment_recommendation_path(enrollment_a)
       expect(response).to have_http_status(:ok)

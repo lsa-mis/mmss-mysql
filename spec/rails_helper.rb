@@ -45,9 +45,8 @@ RSpec.configure do |config|
   # Remove this line if you're not using ActiveRecord or ActiveRecord fixtures
   config.fixture_paths = [Rails.root.join("spec/fixtures").to_s]
 
-  # If you're not using ActiveRecord, or you'd prefer not to run each of your
-  # examples within a transaction, remove the following line or assign false
-  # instead of true.
+  # Rails pins the transaction's connection across requests within an example.
+  # A standalone DatabaseCleaner transaction can return to the pool after a 404.
   config.use_transactional_fixtures = true
 
   # RSpec Rails can automatically mix in different behaviours to your tests
@@ -80,20 +79,20 @@ RSpec.configure do |config|
   # FactoryBot methods
   config.include FactoryBot::Syntax::Methods
 
-  # Database cleaner configuration
   config.before(:suite) do
-    DatabaseCleaner.strategy = :transaction
-    DatabaseCleaner.clean_with(:truncation)
+    DatabaseCleaner.strategy = :truncation
+    DatabaseCleaner.clean
   end
 
   config.around(:each) do |example|
-    DatabaseCleaner.strategy = (example.metadata[:type] == :system) ? :truncation : :transaction
-    DatabaseCleaner.cleaning do
+    # Browser and concurrency tests need committed data on separate connections.
+    if example.metadata[:type] == :system || example.metadata[:committed_db]
+      self.use_transactional_tests = false
+      DatabaseCleaner.cleaning { example.run }
+    else
       example.run
     end
   end
-
-  config.use_transactional_fixtures = false
 end
 
 # Shoulda::Matchers configuration

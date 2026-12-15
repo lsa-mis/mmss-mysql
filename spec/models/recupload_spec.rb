@@ -79,7 +79,7 @@ RSpec.describe Recupload, type: :model do
   end
 
   describe "#update_enrollment_status" do
-    let(:enrollment) { create(:enrollment, :without_transcript) }
+    let(:enrollment) { create(:enrollment, :without_transcript, user: create(:user, :with_applicant_detail)) }
     let(:recommendation) { create(:recommendation, enrollment:) }
 
     before do
@@ -130,13 +130,10 @@ RSpec.describe Recupload, type: :model do
       end
 
       context "when enrollment is not found" do
-        before do
-          allow(Recommendation).to receive(:find).and_return(double(enrollment: nil))
-        end
-
-        it "handles missing enrollment gracefully" do
-          recupload = build(:recupload, recommendation:)
-          expect { recupload.save }.to raise_error(NoMethodError)
+        it "skips confirmation if the enrollment is unavailable after commit" do
+          allow(recommendation).to receive(:enrollment).and_return(nil)
+          expect(RegistrationMailer).not_to receive(:app_complete_email)
+          create(:recupload, recommendation:)
         end
       end
 

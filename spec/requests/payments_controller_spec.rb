@@ -15,8 +15,11 @@ RSpec.describe PaymentsController, type: :request do
   let(:user) { create(:user, :with_applicant_detail) }
   let!(:enrollment) { create(:enrollment, user: user, campyear: camp_config.camp_year) }
 
-  # Outstanding orders from before the per-checkout order numbers used this format.
-  let(:order_number) { "#{user.email.partition("@").first}-#{user.id}" }
+  let(:order_number) { checkout_order_for(user) }
+
+  def checkout_order_for(payer)
+    "-#{payer.id}".rjust(32, "A")
+  end
 
   # Stub Nelnet credentials so production is never used (QA selector + fake prod URL).
   let(:nelnet_payment_url) { "https://auth-interstitial-qa-authorize.auth.it.umich.edu/nelnetApi/payment/" }
@@ -534,7 +537,7 @@ RSpec.describe PaymentsController, type: :request do
         expect(Payment.find_by(transaction_id: "mismatch-txn").user_id).to eq(user.id)
 
         other_user = create(:user, :with_applicant_detail)
-        other_order = "#{other_user.email.partition("@").first}-#{other_user.id}"
+        other_order = checkout_order_for(other_user)
         other_pr = create(:payment_request, user: other_user, order_number: other_order, amount_cents: 10_000,
           request_timestamp: 1_771_827_677_567, camp_year: camp_config.camp_year)
 
@@ -645,14 +648,14 @@ RSpec.describe PaymentsController, type: :request do
   describe "signed ITS return layouts" do
     let(:user) { create(:user, :with_applicant_detail, id: 90_741) }
     let!(:attempt) do
-      create(:payment_request, user: user, order_number: "example-90741", amount_cents: 10_050, camp_year: camp_config.camp_year)
+      create(:payment_request, user: user, order_number: "ABCDEFGHIJKLMNOPQRSTUVWXYZ-90741", amount_cents: 10_050, camp_year: camp_config.camp_year)
     end
     # Fixed digest computed independently using the test key. The December QA
     # captures put hash in the middle of the wire query and omit transactionType.
     let(:query) do
-      "transactionStatus=1&transactionId=71000241&transactionTotalAmount=10050&orderNumber=example-90741" \
+      "transactionStatus=1&transactionId=71000241&transactionTotalAmount=10050&orderNumber=ABCDEFGHIJKLMNOPQRSTUVWXYZ-90741" \
         "&orderType=MMSS+Univ+of+Michigan&timestamp=1796923167844" \
-        "&hash=4073a58c6cf13b4ab6d47e8d13e82bb5dac9a3c95057253ffc57be827f6b9f02" \
+        "&hash=db851da62815030cba5fe85eb9a5e1fe1671d2eca9a11e782f50e0d94a734e04" \
         "&transactionDate=202612101219&transactionAcountType=VISA&transactionResultCode=1" \
         "&transactionResultMessage=This+transaction+has+been+approved."
     end
@@ -661,9 +664,9 @@ RSpec.describe PaymentsController, type: :request do
     let(:legacy_query) do
       "transactionType=1&transactionStatus=1&transactionId=71000242&transactionTotalAmount=10050" \
         "&transactionDate=202612101219&transactionAcountType=VISA&transactionResultCode=1" \
-        "&transactionResultMessage=This+transaction+has+been+approved.&orderNumber=example-90741" \
+        "&transactionResultMessage=This+transaction+has+been+approved.&orderNumber=ABCDEFGHIJKLMNOPQRSTUVWXYZ-90741" \
         "&orderType=MMSS+Univ+of+Michigan&timestamp=1796923167844" \
-        "&hash=7050cdf37d9bee888659de977fde49263a533be90ca7f599fdc700d550dff5dd"
+        "&hash=b64b7ab6527f95b30df50fa2485b2ee1e707adad3036bb629ec83c056ba1b851"
     end
 
     before { allow(Rails.application).to receive(:credentials).and_return(nelnet_credentials) }
@@ -688,25 +691,16 @@ RSpec.describe PaymentsController, type: :request do
       expect(PaymentState.new(enrollment).ttl_paid).to eq(10_050)
     end
 
-    it "links an outstanding legacy checkout when its signed receipt uses the previous field order" do
-      attempt.update!(amount_cents: 5000)
-      old_year = create(:payment_request, user: user, order_number: attempt.order_number, amount_cents: 10_050,
-        camp_year: camp_config.camp_year - 1)
-      expected = create(:payment_request, user: user, order_number: attempt.order_number, amount_cents: 10_050,
-        camp_year: camp_config.camp_year)
-
-      expect { get "#{payment_receipt_path}?#{legacy_query}" }.to change(Payment, :count).by(1)
-      expect(expected.reload.payment).to have_attributes(transaction_id: "71000242", transaction_type: "1")
+    it "rejects a legacy order number even with a modern receipt and a matching request" do
+      attempt.update!(order_number: "oldpayer-90741")
+      params = nelnet_receipt_params_for_payment_request(attempt)
+      expect { get payment_receipt_path, params: params }.not_to change(Payment, :count)
+      expect(flash[:alert]).to include("Unable to verify")
       expect(attempt.reload.payment_id).to be_nil
-      expect(old_year.reload.payment_id).to be_nil
     end
 
-    it "rejects a signed legacy receipt with its detail fields out of sequence" do
-      fields = URI.decode_www_form(legacy_query).to_h.except("hash")
-      fields["transactionDate"] = fields.delete("transactionDate")
-      fields["hash"] = Digest::SHA256.hexdigest(fields.values.join + "dev-key")
-
-      expect { get "#{payment_receipt_path}?#{URI.encode_www_form(fields)}" }.not_to change(Payment, :count)
+    it "rejects a signed legacy receipt even with a matching checkout" do
+      expect { get "#{payment_receipt_path}?#{legacy_query}" }.not_to change(Payment, :count)
       expect(flash[:alert]).to include("Unable to verify")
       expect(attempt.reload.payment_id).to be_nil
     end
@@ -998,7 +992,7 @@ RSpec.describe PaymentsController, type: :request do
     it "rejects callback when orderNumber does not match a user" do
       params = nelnet_receipt_params(
         "transactionId" => "bad-order",
-        "orderNumber" => "not-a-real-order-999999999"
+        "orderNumber" => "AAAAAAAAAAAAAAAAAAAAAA-999999999"
       )
       expect {
         get payment_receipt_path, params: params

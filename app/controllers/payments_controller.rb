@@ -3,6 +3,8 @@
 class PaymentsController < ApplicationController
   include ApplicantState
 
+  ORDER_NUMBER_LENGTH = 32
+
   protect_from_forgery with: :exception
   prepend_before_action :log_nelnet_callback, only: :payment_receipt
   before_action :authenticate_user!, except: :payment_receipt
@@ -16,7 +18,10 @@ class PaymentsController < ApplicationController
       return reject_receipt
     end
 
-    user_id = fields.fetch("orderNumber")[/-([0-9]+)\z/, 1]
+    order = fields.fetch("orderNumber")
+    return reject_receipt unless order.length == ORDER_NUMBER_LENGTH
+
+    user_id = order[/\A[a-zA-Z0-9]+-([0-9]+)\z/, 1]
     payer = User.find_by(id: user_id)
     return reject_receipt unless payer
 
@@ -46,9 +51,8 @@ class PaymentsController < ApplicationController
     end
 
     # Each checkout has its own order, within the gateway's 32-character limit.
-    # The user-id suffix also identifies the owner of pre-existing MMSS orders.
     suffix = "-#{current_user.id}"
-    order_number = SecureRandom.alphanumeric(32 - suffix.size) + suffix
+    order_number = SecureRandom.alphanumeric(ORDER_NUMBER_LENGTH - suffix.size) + suffix
     timestamp = (Time.current.to_r * 1000).to_i
     url = NelnetGateway.new.checkout_url(order_number: order_number, amount_cents: amount_cents, timestamp: timestamp)
     PaymentRequest.create!(user: current_user, order_number: order_number, amount_cents: amount_cents,

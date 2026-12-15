@@ -72,19 +72,22 @@ RSpec.describe RecuploadMailer, type: :mailer do
 
   describe "error handling" do
     context "when recommendation is not found" do
+      # Exercise the mailer's lookup without invoking the upload's save callbacks.
+      let(:recupload) { Recupload.new(recommendation_id: -1) }
+
       before do
-        allow(Recommendation).to receive(:find).and_raise(ActiveRecord::RecordNotFound)
+        allow(Rails.application.config.action_mailer).to receive(:raise_delivery_errors).and_return(true)
       end
 
       it "raises error for received_email" do
         expect {
-          RecuploadMailer.with(recupload: recupload).received_email
+          RecuploadMailer.with(recupload: recupload).received_email.message
         }.to raise_error(ActiveRecord::RecordNotFound)
       end
 
       it "raises error for applicant_received_email" do
         expect {
-          RecuploadMailer.with(recupload: recupload).applicant_received_email
+          RecuploadMailer.with(recupload: recupload).applicant_received_email.message
         }.to raise_error(ActiveRecord::RecordNotFound)
       end
     end
