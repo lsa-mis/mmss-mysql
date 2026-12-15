@@ -316,7 +316,7 @@ RSpec.describe PaymentsController, type: :request do
 
       it "rejects a form with unescaped non-ASCII bytes even if its decoded fields are signed" do
         fields = nelnet_receipt_params("transactionResultMessage" => "Approuvé")
-        body = URI.encode_www_form(fields).sub("%C3%A9", "é")
+        body = URI.encode_www_form(fields).gsub("%C3%A9", "é")
         expect_rejected_receipt do
           post payment_receipt_path, params: body, headers: {"CONTENT_TYPE" => "application/x-www-form-urlencoded"}
         end
