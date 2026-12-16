@@ -178,8 +178,39 @@ class Enrollment < ApplicationRecord
       recommendation_requested?
   end
 
+  def application_fee_cents
+    application_fee_required? ? CampConfiguration.active_camp_fee_cents.to_i : 0
+  end
+
+  def application_fee_due_cents
+    fee = application_fee_cents
+    return 0 if fee.zero?
+
+    paid = Payment.where(user_id: user_id, camp_year: campyear, transaction_status: "1").sum(:total_amount).to_i
+    [fee - [paid, 0].max, 0].max
+  end
+
   def application_fee_paid?
-    user.payments.status1_current_camp_payments.exists?
+    application_fee_due_cents.zero?
+  end
+
+  # Payment and letter callbacks run after their own commits. Only the caller
+  # that advances the locked enrollment from blank owns the confirmation.
+  def advance_application!(payment_year: nil)
+    with_lock do
+      next if payment_year && payment_year != campyear
+
+      if application_status.blank? && (!payment_year || application_fee_required?) && application_fee_paid?
+        transition_application_status!(recommendation&.recupload ? "application complete" : "submitted")
+        self.class.current_transaction.after_commit do
+          RegistrationMailer.app_complete_email(user).deliver_now
+        end
+      elsif payment_year && camp_doc_form_completed && PaymentState.new(self).balance_due.zero?
+        auto_enroll_if_ready!
+      elsif application_status == "submitted" && recommendation&.recupload && application_fee_paid?
+        transition_application_status!("application complete")
+      end
+    end
   end
 
   def last_name

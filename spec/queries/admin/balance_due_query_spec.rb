@@ -6,8 +6,6 @@ RSpec.describe Admin::BalanceDueQuery do
   let(:camp) { CampConfiguration.active.first }
   let(:session) { CampOccurrence.active.no_any_session.first }
 
-  # Payment#set_status moves an application back to `submitted` on its first successful payment,
-  # so payments are recorded first and the status is pinned afterwards.
   def accepted_enrollment(payments: [])
     user = create(:user, :with_applicant_detail)
     enrollment = create(:enrollment, :accepted, user: user)
@@ -33,6 +31,15 @@ RSpec.describe Admin::BalanceDueQuery do
     expect(row.balance_due_cents.to_i).to eq(PaymentState.new(enrollment).balance_due)
     expect(row.balance_due_cents.to_i).to eq(session.cost_cents + 2_500 + camp.application_fee_cents - 1_000 - 3_000)
     expect(query.count).to eq(1)
+  end
+
+  it "keeps the application fee payable in checkout, the dashboard, and the CSV when aid exceeds tuition" do
+    enrollment = accepted_enrollment
+    create(:financial_aid, enrollment: enrollment, status: "awarded", amount_cents: session.cost_cents + 2500)
+
+    expect(PaymentState.new(enrollment).balance_due).to eq(camp.application_fee_cents)
+    expect(described_class.new(camp).enrollments(limit: 20).sole.balance_due_cents.to_i).to eq(camp.application_fee_cents)
+    expect(Admin::Reports::OfferAcceptedWithBalanceDue.new(camp).rows.sole.last).to eq(Money.new(camp.application_fee_cents))
   end
 
   it "excludes fully paid applications, other statuses and other camp years" do

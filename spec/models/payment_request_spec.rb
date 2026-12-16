@@ -5,12 +5,6 @@ require "rails_helper"
 RSpec.describe PaymentRequest, type: :model do
   let!(:camp_config) { create(:camp_configuration, :active, camp_year: Date.current.year) }
 
-  before do
-    CampConfiguration.update_all(active: false)
-    camp_config.update!(active: true)
-    allow(CampConfiguration).to receive(:active_camp_year).and_return(camp_config.camp_year)
-  end
-
   describe "associations" do
     it "belongs to a user" do
       request = build(:payment_request)

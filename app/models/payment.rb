@@ -32,8 +32,6 @@
 #  fk_rails_...  (user_id => users.id)
 #
 class Payment < ApplicationRecord
-  include ApplicantState
-
   after_commit :set_status, if: :persisted?
 
   validates :transaction_id, presence: true, uniqueness: true
@@ -92,25 +90,7 @@ class Payment < ApplicationRecord
   def set_status
     return unless transaction_status == "1"
 
-    @current_enrollment = user.enrollments.current_camp_year_applications.last
-    return unless @current_enrollment
-
-    # Check if this is the first payment (when required)
-    first_successful_payment = user.payments.status1_current_camp_payments.count == 1
-
-    if @current_enrollment.application_fee_required &&
-        first_successful_payment &&
-        @current_enrollment.can_transition_application_status?("submitted")
-      RegistrationMailer.app_complete_email(user).deliver_now
-      if @current_enrollment.recommendation.present? && @current_enrollment.recommendation.recupload.present?
-        if @current_enrollment.can_transition_application_status?("application complete")
-          @current_enrollment.transition_application_status!("application complete")
-        end
-      else
-        @current_enrollment.transition_application_status!("submitted")
-      end
-    elsif balance_due == 0 && @current_enrollment.camp_doc_form_completed
-      @current_enrollment.auto_enroll_if_ready!
-    end
+    enrollment = user.enrollments.current_camp_year_applications.last
+    enrollment&.advance_application!(payment_year: camp_year)
   end
 end

@@ -7,13 +7,6 @@ RSpec.describe PaymentState, type: :model do
   let(:user) { create(:user, :with_applicant_detail) }
   let!(:enrollment) { create(:enrollment, user: user, campyear: camp_config.camp_year) }
 
-  before do
-    CampConfiguration.update_all(active: false)
-    camp_config.update(active: true)
-    allow(CampConfiguration).to receive(:active_camp_year).and_return(camp_config.camp_year)
-    allow(CampConfiguration).to receive(:active).and_return(CampConfiguration.where(id: camp_config.id))
-  end
-
   subject(:state) { described_class.new(enrollment) }
 
   describe "#ttl_paid" do

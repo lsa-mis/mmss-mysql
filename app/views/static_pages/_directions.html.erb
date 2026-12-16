@@ -63,16 +63,17 @@
     </div>
   <% else %>
     <% active_camp = CampConfiguration.active.last %>
+    <% fee_due = Money.new(@current_enrollment.application_fee_due_cents) %>
     <% if @current_enrollment.application_status == "application complete" %>
       <div class="m-2">
         Your application is complete and is being reviewed. You will receive an email
         notification of your admission decision.
       </div>
-    <% elsif current_user.payments.status1_current_camp_payments.empty? &&  @current_enrollment&.application_fee_required %>
+    <% elsif fee_due.positive? %>
       <div class="m-2">Now that you've submitted your application, the next step is to make
-        sure you pay the <%= humanized_money_with_symbol(current_camp_fee / 100) %> non-refundable application fee
-        <%= button_to "pay #{humanized_money_with_symbol(current_camp_fee / 100)} application fee",
-                    make_payment_path(amount: current_camp_fee / 100), class: 'bg-blue-700 hover:bg-blue-900 text-gray-100 font-normal py-1 px-2 rounded', form: { data: { turbo: false } } %>
+        sure you pay the <%= humanized_money_with_symbol(fee_due) %> non-refundable application fee
+        <%= button_to "pay #{humanized_money_with_symbol(fee_due)} application fee",
+                    make_payment_path(amount: fee_due.to_s), class: 'bg-blue-700 hover:bg-blue-900 text-gray-100 font-normal py-1 px-2 rounded', form: { data: { turbo: false } } %>
       </div>
       <p class="text-red-700 m-2">
         Payment of your application fee must be completed before you will be
