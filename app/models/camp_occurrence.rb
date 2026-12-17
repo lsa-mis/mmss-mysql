@@ -27,6 +27,10 @@ class CampOccurrence < ApplicationRecord
   include AdminCommentable
 
   belongs_to :camp_configuration
+  # Existing rows may already have a padded description ("Session 1 "). New and edited
+  # records should not keep those spaces; the enrollment form also strips when matching.
+  before_validation :strip_description
+
   has_many :activities, dependent: :destroy
   has_many :courses, dependent: :destroy
 
@@ -69,5 +73,11 @@ class CampOccurrence < ApplicationRecord
 
   def description_with_month_and_day
     "#{description}: #{begin_date.strftime("%B %d")} to #{end_date.strftime("%B %d")}"
+  end
+
+  private
+
+  def strip_description
+    self.description = description.strip if description.is_a?(String)
   end
 end

@@ -16,6 +16,26 @@ RSpec.describe EnrollmentsController, type: :request do
     get root_path
   end
 
+  describe "GET /enrollments/new — padded session description" do
+    it "lists open courses and active activities when the description has surrounding spaces" do
+      # update_column skips the strip-on-save callback, matching a row saved before that callback.
+      occurrence = camp_config.camp_occurrences.active.first
+      occurrence.update_column(:description, " Session 1 ")
+      create(:course, camp_occurrence: occurrence, status: "open", title: "Graph Theory", faculty_uniqname: "graph")
+      create(:course, camp_occurrence: occurrence, status: "closed", title: "Closed Course Hidden", faculty_uniqname: "closed")
+      create(:activity, camp_occurrence: occurrence, active: true, description: "Residential Stay")
+      create(:activity, camp_occurrence: occurrence, active: false, description: "Inactive Shuttle")
+
+      get new_enrollment_path
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("Graph Theory")
+      expect(response.body).not_to include("Closed Course Hidden")
+      expect(response.body).to include("Residential Stay")
+      expect(response.body).not_to include("Inactive Shuttle")
+    end
+  end
+
   describe "PATCH /enrollments/:id — camp_doc mass-assignment guard" do
     it "rejects a crafted camp_doc_form_completed flag and does not auto-enroll" do
       # Fee waived + no accepted sessions ⇒ balance_due is 0; if camp_doc flipped, auto_enroll would enroll.
