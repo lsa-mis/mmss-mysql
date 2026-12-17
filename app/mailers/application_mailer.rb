@@ -14,6 +14,8 @@ class ApplicationMailer < ActionMailer::Base
   def default_url_options
     if Rails.env.production?
       {host: "mmss-registration.math.lsa.umich.edu", protocol: "https"}
+    elsif Rails.env.staging?
+      {host: "mmss-registration-staging.lsa.umich.edu", protocol: "https"}
     else
       {host: "localhost:3000", protocol: "http"}
     end

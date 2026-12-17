@@ -26,6 +26,42 @@ RSpec.describe RecommendationMailer, type: :mailer do
       end
     end
 
+    # ApplicationMailer#default_url_options picks the host. config.action_mailer.default_url_options
+    # does not, so these examples stub the env the mailer actually reads.
+    describe "upload link host" do
+      def upload_bodies
+        [mail.html_part, mail.text_part].map { |part| part.body.decoded }
+      end
+
+      context "when Rails.env.staging?" do
+        before do
+          allow(Rails.env).to receive(:production?).and_return(false)
+          allow(Rails.env).to receive(:staging?).and_return(true)
+        end
+
+        it "uses the staging host" do
+          upload_bodies.each do |body|
+            expect(body).to include("https://mmss-registration-staging.lsa.umich.edu/recuploads/new?token=#{recommendation.upload_token}")
+            expect(body).not_to include("http://localhost:3000")
+          end
+        end
+      end
+
+      context "when Rails.env.production?" do
+        before do
+          allow(Rails.env).to receive(:production?).and_return(true)
+          allow(Rails.env).to receive(:staging?).and_return(false)
+        end
+
+        it "uses the live host and not the staging host" do
+          upload_bodies.each do |body|
+            expect(body).to include("https://mmss-registration.math.lsa.umich.edu/recuploads/new?token=#{recommendation.upload_token}")
+            expect(body).not_to include("mmss-registration-staging.lsa.umich.edu")
+          end
+        end
+      end
+    end
+
     it "tells the recommender when the link expires" do
       expected = recommendation.upload_token_expires_at.to_date.strftime("%B %-d, %Y")
 
