@@ -237,7 +237,8 @@
     </div>
 
   <h2 class= "section-header">Transcripts</h2>
-  <% if enrollment.transcript.attached? %>
+  <%# attached? is true for an in-memory upload, but signed_id needs a stored blob. %>
+  <% if enrollment.persisted? && enrollment.transcript.attached? && enrollment.transcript.blob.persisted? %>
     <div class='current-uploaded-docs'>
       <p>
         <strong>Transcript currently uploaded:</strong>
