@@ -92,6 +92,24 @@ RSpec.describe CampOccurrence, type: :model do
     end
   end
 
+  describe "description whitespace" do
+    let(:camp_config) { create(:camp_configuration, :active) }
+
+    it "strips leading and trailing spaces before create" do
+      occurrence = create(:camp_occurrence, camp_configuration: camp_config, description: "  Session 1  ")
+
+      expect(occurrence.reload.description).to eq("Session 1")
+    end
+
+    it "strips leading and trailing spaces before update" do
+      occurrence = create(:camp_occurrence, camp_configuration: camp_config, description: "Session 2")
+
+      occurrence.update!(description: " Session 2 ")
+
+      expect(occurrence.reload.description).to eq("Session 2")
+    end
+  end
+
   describe "#display_name" do
     let(:occurrence) do
       build(:camp_occurrence,
