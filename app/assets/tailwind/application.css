@@ -385,6 +385,27 @@ form {
     @apply mt-1;
   }
 
+  /* form-input (above) sets appearance: none, so the native "Choose file"
+     label renders as plain text inside a text field. Paint that button like
+     the blue action buttons (.btn-blue / .actions submit). The control stays
+     a real file input: the label, keyboard focus, and chosen filename remain. */
+  input[type="file"].file-input {
+    @apply cursor-pointer rounded-none border-0 bg-transparent p-0;
+
+    &::file-selector-button {
+      appearance: none;
+      @apply mr-3 cursor-pointer rounded-sm border-0 bg-blue-laitan_blue px-2 py-1 font-normal text-white;
+
+      &:hover {
+        @apply bg-blue-900;
+      }
+    }
+
+    &:focus-visible {
+      @apply outline-2 outline-offset-2 outline-blue-um_blue;
+    }
+  }
+
   .btn-blue {
     @apply bg-blue-laitan_blue text-gray-100;
   }

@@ -73,31 +73,35 @@ class EnrollmentsController < ApplicationController
   end
 
   def set_course_sessions
-    CampOccurrence.active.each do |ca|
-      if ca.description == "Session 1"
-        @courses_session1 = ca.courses.is_open.order(title: :asc)
-      end
-      if ca.description == "Session 2"
-        @courses_session2 = ca.courses.is_open.order(title: :asc)
-      end
-      if ca.description == "Session 3"
-        @courses_session3 = ca.courses.is_open.order(title: :asc)
+    CampOccurrence.active.each do |occurrence|
+      case session_description(occurrence)
+      when "Session 1"
+        @courses_session1 = occurrence.courses.is_open.order(title: :asc)
+      when "Session 2"
+        @courses_session2 = occurrence.courses.is_open.order(title: :asc)
+      when "Session 3"
+        @courses_session3 = occurrence.courses.is_open.order(title: :asc)
       end
     end
   end
 
   def set_activities_sessions
-    CampOccurrence.active.each do |as|
-      if as.description == "Session 1"
-        @activities_session1 = as.activities.active.order(description: :asc)
-      end
-      if as.description == "Session 2"
-        @activities_session2 = as.activities.active.order(description: :asc)
-      end
-      if as.description == "Session 3"
-        @activities_session3 = as.activities.active.order(description: :asc)
+    CampOccurrence.active.each do |occurrence|
+      case session_description(occurrence)
+      when "Session 1"
+        @activities_session1 = occurrence.activities.active.order(description: :asc)
+      when "Session 2"
+        @activities_session2 = occurrence.activities.active.order(description: :asc)
+      when "Session 3"
+        @activities_session3 = occurrence.activities.active.order(description: :asc)
       end
     end
+  end
+
+  # Production session rows can have a trailing space ("Session 1 ") that the admin
+  # page hides. Match on the stripped name so those rows still fill the form.
+  def session_description(occurrence)
+    occurrence.description.to_s.strip
   end
 
   def get_room_mate
