@@ -16,12 +16,7 @@ class CoursePreferencesController < ApplicationController
 
   def new
     @course_preference = CoursePreference.new
-    @current_enrollment_session1 = @current_enrollment.session_registrations.find_by(description: "Session 1")
-    @current_enrollment_session1_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session1)
-    @current_enrollment_session2 = @current_enrollment.session_registrations.find_by(description: "Session 2")
-    @current_enrollment_session2_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session2)
-    @current_enrollment_session3 = @current_enrollment.session_registrations.find_by(description: "Session 3")
-    @current_enrollment_session3_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session3)
+    assign_registered_session_courses
   end
 
   def create
@@ -118,13 +113,7 @@ class CoursePreferencesController < ApplicationController
 
   def load_course_preference_sessions
     @current_enrollment_course_preferences_all = @current_enrollment.course_preferences.includes(course: :camp_occurrence)
-    @current_enrollment_session1 = @current_enrollment.session_registrations.find_by(description: "Session 1")
-    @current_enrollment_session2 = @current_enrollment.session_registrations.find_by(description: "Session 2")
-    @current_enrollment_session3 = @current_enrollment.session_registrations.find_by(description: "Session 3")
-
-    @current_enrollment_session1_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session1)
-    @current_enrollment_session2_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session2)
-    @current_enrollment_session3_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session3)
+    assign_registered_session_courses
 
     @ranking_sessions = [
       {label: "Session 1", session: @current_enrollment_session1, courses: @current_enrollment_session1_courses},
@@ -141,6 +130,26 @@ class CoursePreferencesController < ApplicationController
 
       {label: row[:label], session: row[:session], preferences: preferences, max_rank: max_rank}
     end
+  end
+
+  def assign_registered_session_courses
+    @current_enrollment_session1 = registered_session("Session 1")
+    @current_enrollment_session2 = registered_session("Session 2")
+    @current_enrollment_session3 = registered_session("Session 3")
+
+    @current_enrollment_session1_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session1)
+    @current_enrollment_session2_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session2)
+    @current_enrollment_session3_courses = @current_enrollment.course_registrations.where(camp_occurrence: @current_enrollment_session3)
+  end
+
+  def registered_session(label)
+    @current_enrollment.session_registrations.find { |occurrence| session_description(occurrence) == label }
+  end
+
+  # Production session rows can have a trailing space ("Session 1 ") that the admin
+  # page hides. Match on the stripped name so those rows still load on the ranking page.
+  def session_description(occurrence)
+    occurrence.description.to_s.strip
   end
 
   def course_title_for(course_preference)
