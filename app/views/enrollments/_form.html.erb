@@ -248,6 +248,7 @@
     <div class="field">
       <%= form.label :transcript, 'Update Transcript' %>
       <%= form.file_field :transcript,
+            class: "file-input",
             data: {
               controller: "filesize-check",
               action: "filesize-check#validateFileSize",
@@ -258,6 +259,7 @@
     <div class="field">
       <%= form.label :transcript %>
       <%= form.file_field :transcript,
+            class: "file-input",
             required: true,
             data: {
               controller: "filesize-check",
