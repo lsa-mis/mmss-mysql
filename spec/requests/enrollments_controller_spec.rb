@@ -81,4 +81,46 @@ RSpec.describe EnrollmentsController, type: :request do
       expect(created.camp_doc_form_completed).to be(false)
     end
   end
+
+  describe "POST /enrollments — failed create with an uploaded transcript" do
+    let(:applicant) { create(:user, :with_applicant_detail) }
+    let(:session) { CampOccurrence.active.first || create(:camp_occurrence, camp_configuration: camp_config, active: true) }
+    let!(:course) { session.courses.is_open.first || create(:course, camp_occurrence: session, status: "open") }
+
+    before do
+      sign_out user
+      sign_in applicant
+      get root_path
+    end
+
+    it "renders the validation error instead of signing an unsaved transcript" do
+      transcript = fixture_file_upload(Rails.root.join("spec/files/test.pdf"), "application/pdf")
+
+      expect {
+        post enrollments_path, params: {
+          enrollment: {
+            international: false,
+            high_school_name: "Central High",
+            high_school_address1: "1 Main St",
+            high_school_city: "Ann Arbor",
+            high_school_state: "MI",
+            high_school_postalcode: "48104",
+            high_school_country: "US",
+            year_in_school: "Junior",
+            anticipated_graduation_year: (Date.current.year + 1).to_s,
+            personal_statement: "Too short",
+            transcript: transcript,
+            session_registration_ids: [session.id],
+            course_registration_ids: [course.id]
+          }
+        }
+      }.not_to change(Enrollment, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response).not_to have_http_status(:internal_server_error)
+      expect(response.body).to include("Personal statement is too short")
+      expect(response.body).to include("name=\"enrollment[transcript]\"")
+      expect(response.body).not_to include("Transcript currently uploaded")
+    end
+  end
 end
